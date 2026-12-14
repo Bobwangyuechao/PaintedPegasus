@@ -4,9 +4,9 @@
 
 **[下载 Android 调试版 APK](https://github.com/Bobwangyuechao/PaintedPegasus/releases/download/apk-887212d/InkPedia-1.0-debug.apk)** · [查看发布记录](https://github.com/Bobwangyuechao/PaintedPegasus/releases)
 
-![披着面甲的青霆奔过草原，远处是连绵的青山](docs/images/qingting-grassland.png)
+![神笔马良 · InkPedia 宣传海报：一笔水墨勾出青色马影，披甲的青霆从线稿中跃向草原](docs/images/inkpedia-poster.jpg)
 
-*青霆奔原。封面以项目中的马匹模型为参考，草原场景由 AI 合成。下方为 PICO 模拟器实拍。*
+*宣传海报以项目中的马匹模型为参考，由 AI 合成。下方为 PICO 模拟器实拍。*
 
 ## 第一次体验
 
