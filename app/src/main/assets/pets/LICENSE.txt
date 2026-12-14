@@ -1,0 +1,12 @@
+Golden Retriever Dog (base mesh and textures) by Mint, CC0 1.0.
+https://mint.gg/free-3d-models/golden-retriever-dog
+
+Tabby Cat and Chinese Dragon (base meshes and textures) by Grab3D, CC0 1.0.
+https://grab3d.com/models/animals/cat/
+https://grab3d.com/models/creatures/chinese-dragon/
+
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Local adaptations: geometry reduction, model normalization, custom skinning and animations, materials, golden retriever coat strands, and hologram meshes.
+
+Current cat.glb and dog.glb use original meshes and textures generated with PICO AI Generation Service from AI-generated reference images. The existing project pet animations were retargeted to the new meshes.

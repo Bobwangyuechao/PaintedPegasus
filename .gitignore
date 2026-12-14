@@ -1,0 +1,51 @@
+# Gradle files
+.gradle/
+build/
+
+# Local configuration file (sdk path, etc)
+local.properties
+
+# Log/OS Files
+*.log
+.DS_Store
+
+# Android Studio generated files and folders
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+output.json
+
+# IntelliJ
+*.iml
+.idea/
+misc.xml
+deploymentTargetDropDown.xml
+render.experimental.xml
+
+# Keystore files
+*.jks
+*.keystore
+
+# Google Services (e.g. APIs or Firebase)
+google-services.json
+
+# Android Profiling
+*.hprof
+
+# PICO plugin local environment / credentials (do NOT commit)
+.pico-env.json
+doctor-result.json
+.pico/
+.agents/
+.kotlin/
+
+# Local jars / scratch / generated artifacts
+classes.jar
+.scratch/
+artifacts/
+
+# Editor cache and log files
+.CacheData/
+*.db
+history.json
