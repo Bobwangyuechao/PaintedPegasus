@@ -1,0 +1,42 @@
+# 神笔马良 · InkPedia
+
+神笔马良是一款基于 **PICO Spatial SDK** 的空间绘画应用。选一匹马、一只猫、一只狗或一条龙，沿着轮廓画完最后一笔，彩色线稿会亮起、淡出，随后对应的 3D 宠物在面前显形。你可以对照自己的画观察它，也可以把它带进房间，让它走向你指定的位置。
+
+**[下载 Android 调试版 APK](https://github.com/Bobwangyuechao/PaintedPegasus/releases/download/apk-887212d/InkPedia-1.0-debug.apk)** · [查看发布记录](https://github.com/Bobwangyuechao/PaintedPegasus/releases)
+
+![PICO 模拟器中的虎斑猫展示场景，左侧是玩家的猫咪线稿，右侧是召唤档案](docs/images/cat-matched-summon.png)
+
+*模拟器实拍。左侧保留本次描摹，中间展示立体宠物，右侧档案记录宠物特征与本次用色。*
+
+## 第一次体验
+
+1. **选宠物，拿起画笔。** 在左侧窗口选择宠物，在右侧调整颜色和笔宽。也可以直接用默认画笔，从轮廓上任意一点起笔，顺时针或逆时针描完一圈。
+2. **画完，等它走近。** 轮廓闭合后，每段笔迹按自己的颜色泛光，随后淡出并自动接入全息召唤。留意宠物停步的那一刻：比格犬摇尾，虎斑猫轻动双耳，马轻摆头颈。
+3. **翻看召唤档案。** 在宠物旁查看名字、外形和本次画作的配色。点击「观看视频」或「观看介绍」，即可在独立的侧边窗口循环播放对应宠物的短片。
+4. **让宠物在房间里走动。** 进入房间放置后，点击青色范围内的空地指定目的地。建议第一次选马，边看它转身走近，边听随位置变化的马蹄声。
+
+| 描摹工作台 | 房间内移动 |
+| --- | --- |
+| ![中央画布上的马匹轮廓，左右分别为宠物选择和画笔窗口](docs/images/horse-outline-clean.png) | ![比格犬在模拟房间的青色目标圈附近行走](docs/images/beagle-walking.png) |
+| 切换宠物后，画布会换成对应的轮廓。 | 青色标记给出落点，便于观察宠物的转向和步态。 |
+
+## 空间交互如何工作
+
+| 能力 | 在应用中的用途 |
+| --- | --- |
+| 空间多窗口 | 画布、宠物选择和画笔工具分开放置；召唤后可在侧边打开视频，主展示继续保留。 |
+| 平面检测 | 在支持环境感知的设备上，筛选朝上的水平地面平面，作为宠物移动的区域。模拟器提供演示地面，可先体验选点与行走。 |
+| 手势与眼动 | 在房间控制面板启用「招手呼唤」，通过挥手召唤宠物；启用「眼动回应」后，宠物会回应注视。这两项体验取决于设备支持和对应授权。 |
+| 骨骼动画与空间音频 | 模型从显形过渡到走近、停步和待机。移动音源绑定在宠物身上，马走动时能从它所在的方向听到蹄声。 |
+
+## 安装与构建
+
+体验者可下载上方 APK，安装到支持 PICO Spatial 的设备或模拟器。中文系统中的应用名称为「神笔马良」，英文系统中为「InkPedia」。已配置 Android 平台工具并连接设备时，可执行 `adb install -r InkPedia-1.0-debug.apk`。
+
+项目使用 Kotlin、Android SDK 35 和 PICO Spatial SDK BOM 6.2.8，目标架构为 `arm64-v8a`。在 Windows 配置好 Android SDK 和 Gradle 使用的 JDK 后，从仓库根目录运行：
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+```
+
+构建产物位于 `app/build/outputs/apk/debug/app-debug.apk`。开发入口包括[绘画与展示界面](app/src/main/java/com/example/workmate/content/HomePage.kt)、[召唤与到达动画](app/src/main/java/com/example/workmate/content/AssemblyScene.kt)及[房间放置与移动](app/src/main/java/com/example/workmate/content/RoomHorseStage.kt)。
