@@ -4,9 +4,9 @@
 
 **[下载 Android 调试版 APK](https://github.com/Bobwangyuechao/PaintedPegasus/releases/download/apk-887212d/InkPedia-1.0-debug.apk)** · [查看发布记录](https://github.com/Bobwangyuechao/PaintedPegasus/releases)
 
-![PICO 模拟器中的虎斑猫展示场景，左侧是玩家的猫咪线稿，右侧是召唤档案](docs/images/cat-matched-summon.png)
+![披着面甲的青霆奔过草原，远处是连绵的青山](docs/images/qingting-grassland.png)
 
-*模拟器实拍。左侧保留本次描摹，中间展示立体宠物，右侧档案记录宠物特征与本次用色。*
+*青霆奔原。封面以项目中的马匹模型为参考，草原场景由 AI 合成。下方为 PICO 模拟器实拍。*
 
 ## 第一次体验
 
