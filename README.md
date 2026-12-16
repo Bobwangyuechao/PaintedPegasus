@@ -1,12 +1,21 @@
 # 神笔马良 · InkPedia
 
-神笔马良是一款基于 **PICO Spatial SDK** 的空间绘画应用。选一匹马、一只猫、一只狗或一条龙，沿着轮廓画完最后一笔，彩色线稿会亮起、淡出，随后对应的 3D 宠物在面前显形。你可以对照自己的画观察它，也可以把它带进房间，让它走向你指定的位置。
+神笔马良是一款基于 **PICO Spatial SDK** 的空间绘画应用。选择马、猫、狗或龙，在画布上沿轮廓描摹，或抬起手在空中自由作画。召唤后，画中的宠物会在面前显形。你可以带它在房间里走动，也可以从「神笔图鉴」翻出旧作，再次召唤它。
 
-**[下载 Android 调试版 APK](https://github.com/Bobwangyuechao/PaintedPegasus/releases/download/apk-887212d/InkPedia-1.0-debug.apk)** · [查看发布记录](https://github.com/Bobwangyuechao/PaintedPegasus/releases)
+**[下载 Android 调试版 APK](https://github.com/Bobwangyuechao/PaintedPegasus/releases/latest/download/InkPedia-1.0-debug.apk)** · [查看发布记录](https://github.com/Bobwangyuechao/PaintedPegasus/releases)
 
 ![神笔马良 · InkPedia 宣传海报：一笔水墨勾出青色马影，披甲的青霆从线稿中跃向草原](docs/images/inkpedia-poster.jpg)
 
 *宣传海报以项目中的马匹模型为参考，由 AI 合成。下方为 PICO 模拟器实拍。*
+
+## 两种画法
+
+| 模式 | 如何落笔 | 如何召唤 |
+| --- | --- | --- |
+| 画布描摹 | 从轮廓上任意一点起笔，顺时针或逆时针描画。 | 描完一圈后，彩色线稿泛光、淡出，自动进入全息召唤。 |
+| 空间绘画 | 选好宠物后点击「空间绘画」。在支持手部追踪的设备上启用手势并授权，右手拇指与食指捏合落笔，松开停笔。 | 自由绘制，无需闭合轮廓。画好后点击底部的召唤按钮，出现的是预先选择的宠物。 |
+
+在 PICO 模拟器上，保持手势关闭，用鼠标在工具栏上方拖动。当前主分支隐藏了画布背景，鼠标墨迹跟随透明窗口，近、中、远三层通过线宽和遮挡顺序表现远近。真机手绘会记录指尖的三维轨迹。
 
 ## 第一次体验
 
@@ -24,12 +33,15 @@
 
 | 能力 | 在应用中的用途 |
 | --- | --- |
+| 神笔图鉴 | 作品保存在设备本地。打开图鉴翻页查看，选择一幅画即可再次召唤对应的宠物。 |
 | 空间多窗口 | 画布、宠物选择和画笔工具分开放置；召唤后可在侧边打开视频，主展示继续保留。 |
 | 平面检测 | 在支持环境感知的设备上，筛选朝上的水平地面平面，作为宠物移动的区域。模拟器提供演示地面，可先体验选点与行走。 |
 | 手势与眼动 | 在房间控制面板启用「招手呼唤」，通过挥手召唤宠物；启用「眼动回应」后，宠物会回应注视。这两项体验取决于设备支持和对应授权。 |
 | 骨骼动画与空间音频 | 模型从显形过渡到走近、停步和待机。移动音源绑定在宠物身上，马走动时能从它所在的方向听到蹄声。 |
 
 ## 安装与构建
+
+上方链接指向最新发布的调试版 APK。当前发布版（apk-02fc3b2）尚未包含透明绘画界面和模拟器鼠标落点修复，体验这两项改动请按下方步骤构建主分支。
 
 体验者可下载上方 APK，安装到支持 PICO Spatial 的设备或模拟器。中文系统中的应用名称为「神笔马良」，英文系统中为「InkPedia」。已配置 Android 平台工具并连接设备时，可执行 `adb install -r InkPedia-1.0-debug.apk`。
 
@@ -39,4 +51,4 @@
 .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
 ```
 
-构建产物位于 `app/build/outputs/apk/debug/app-debug.apk`。开发入口包括[绘画与展示界面](app/src/main/java/com/example/workmate/content/HomePage.kt)、[召唤与到达动画](app/src/main/java/com/example/workmate/content/AssemblyScene.kt)及[房间放置与移动](app/src/main/java/com/example/workmate/content/RoomHorseStage.kt)。
+构建产物位于 `app/build/outputs/apk/debug/app-debug.apk`。开发入口包括[空间绘画](app/src/main/java/com/example/workmate/content/AirDrawing.kt)、[绘画与展示界面](app/src/main/java/com/example/workmate/content/HomePage.kt)、[召唤与到达动画](app/src/main/java/com/example/workmate/content/AssemblyScene.kt)及[房间放置与移动](app/src/main/java/com/example/workmate/content/RoomHorseStage.kt)。
