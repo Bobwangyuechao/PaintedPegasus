@@ -2,7 +2,7 @@ package com.example.workmate.content
 
 import android.content.pm.PackageManager
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -12,11 +12,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import com.pico.spatial.tracking.hmd.HMDTrackingProvider
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import com.pico.spatial.ui.foundation.material.backgroundMaterial
+import com.pico.spatial.ui.platform.Material
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.pico.spatial.core.ecs.*
@@ -35,7 +39,9 @@ import kotlinx.coroutines.launch
 
 internal const val AIR_STAGE_ID = "InkPediaAirDrawing"
 
-internal class AirLine(val color: Int, val width: Float) {
+private val emulatorPointer = android.os.Build.HARDWARE == "ranchu"
+
+internal class AirLine(val color: Int, val width: Float, val windowInk: Boolean) {
     val points = mutableListOf<Vector3>()
 }
 
@@ -52,7 +58,6 @@ internal class AirDrawing {
     var depth by mutableFloatStateOf(1.15f)
 
     fun end() {
-        if (current?.points?.size == 1) undo()
         current = null
     }
 
@@ -76,9 +81,9 @@ internal class AirDrawing {
         if (last != null) {
             val distance = distanceSquared(last, p)
             if (distance < .004f * .004f) return
-            if (distance > .16f * .16f) end()
+            if (armed && distance > .16f * .16f) end()
         }
-        val line = current ?: AirLine(session.brushColor, session.brushSize).also {
+        val line = current ?: AirLine(session.brushColor, session.brushSize, emulatorPointer && !armed).also {
             lines.add(it)
             current = it
         }
@@ -99,6 +104,10 @@ internal class AirDrawing {
         fun project(p: Vector3) = (.5f + (p.x - (left + right) / 2) * .84f / span) to
             (.5f - (p.y - (top + bottom) / 2) * 1.55f * .84f / span)
         return lines.flatMap { line ->
+            if (line.points.size == 1) {
+                val dot = project(line.points.first())
+                return@flatMap listOf(PaintStroke(listOf(dot, dot), line.color, line.width))
+            }
             line.points.zipWithNext { a, b -> PaintStroke(listOf(project(a), project(b)), line.color, line.width) }
         }
     }
@@ -109,6 +118,103 @@ private fun distanceSquared(a: Vector3, b: Vector3): Float {
     val y = a.y - b.y
     val z = a.z - b.z
     return x*x + y*y + z*z
+}
+
+// The emulator provides window-local mouse positions. Keep input and ink in
+// that same transparent layer so moving the camera cannot shift the nib.
+@Composable
+private fun EmulatorInk(session: WorkMateSession) {
+    val air = session.air
+    val depth = air.depth
+    val input = if (air.armed) Modifier else Modifier.pointerInput(depth) {
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            fun record(p: Offset) {
+                air.add(Vector3((p.x - size.width / 2f) / size.width,
+                    1.43f + (size.height / 2f - p.y) / size.width, -depth), session)
+            }
+            down.consume()
+            record(down.position)
+            try {
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    record(change.position)
+                    change.consume()
+                    if (!change.pressed) break
+                }
+            } finally {
+                air.end()
+            }
+        }
+    }
+    Canvas(Modifier.fillMaxSize().then(input)) {
+        if (air.version == 0) return@Canvas
+        fun screen(p: Vector3) = Offset(center.x + p.x * size.width,
+            center.y + (1.43f - p.y) * size.width)
+        for (line in air.lines.filter { it.windowInk }.sortedBy { it.points.first().z }) {
+            val color = Color(line.color)
+            val width = line.width * 1.15f / -line.points.first().z
+            var last = screen(line.points.first())
+            drawCircle(color, width / 2f, last)
+            for (i in 1 until line.points.size) {
+                val next = screen(line.points[i])
+                drawLine(color, last, next, width, androidx.compose.ui.graphics.StrokeCap.Round)
+                last = next
+            }
+        }
+    }
+}
+
+// The transparent window receives emulator mouse events before the mixed Stage.
+@Composable
+private fun AirPointerInput(session: WorkMateSession) {
+    val air = session.air
+    val depth = air.depth
+    val head = remember { HMDTrackingProvider() }
+    DisposableEffect(head) {
+        val started = runCatching { head.start() }.isSuccess
+        onDispose { if (started) head.stop() }
+    }
+    var windowPoint by remember { mutableStateOf<((Offset) -> Vector3)?>(null) }
+    SpatialView(modifier = Modifier.fillMaxSize(), initial = { content, _ ->
+        val anchor = Entity()
+        content.addEntity(anchor)
+        windowPoint = { p ->
+            val local = content.convertPosition(Vector3(p.x, p.y, 0f), ViewCoordinateSpace.Local, anchor)
+            anchor.convertPositionTo(local, null)
+        }
+    })
+    Spacer(Modifier.fillMaxSize().pointerInput(depth) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val eye = head.latestData?.hmdPose?.position
+            val convert = windowPoint
+            fun point(p: Offset): Vector3 {
+                if (eye != null && convert != null) {
+                    val hit = convert(p)
+                    val t = (-depth - eye.z) / (hit.z - eye.z)
+                    if (t in .05f..10f) {
+                        return Vector3(eye.x + (hit.x - eye.x) * t, eye.y + (hit.y - eye.y) * t, -depth)
+                    }
+                }
+                // Tracking can be unavailable during startup. Use the full window center.
+                return Vector3((p.x - size.width / 2f) * depth / size.width,
+                    1.43f + (size.height / 2f - p.y) * depth / size.width, -depth)
+            }
+            down.consume()
+            air.add(point(down.position), session)
+            try {
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    air.add(point(change.position), session)
+                    change.consume()
+                }
+            } finally {
+                air.end()
+            }
+        }
+    })
 }
 
 @Composable
@@ -133,80 +239,53 @@ internal fun AirControls(session: WorkMateSession) {
             }
         }
     }
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("空间绘画 · " + session.pet.archiveName)
-            Spacer(Modifier.weight(1f))
-            if (!air.tracking) {
-                Button(onClick = {
-                    activity?.let { ActivityCompat.requestPermissions(it, arrayOf(HAND_TRACKING_PERMISSION), 613) }
-                }) { Text("启用手势") }
-            } else {
-                ToggleButton(checked = air.armed, onCheckedChange = { air.end(); air.armed = it }) {
-                    Text(if (air.armed) "暂停手绘" else "开启手绘")
-                }
-            }
-            Button(onClick = { exit(false) }) { Text("返回画布") }
-        }
-        Text(when {
-            air.count >= 4096 -> "已达笔迹上限，可撤销或完成召唤"
-            air.armed -> "右手拇指与食指捏合起笔，松开停笔。先松手，再操作按钮。"
-            else -> "拖动画区自由画线，切换远近分层作画。也可开启手绘，直接在空中落笔。"
-        })
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BRUSH_COLORS.forEach { brush ->
-                ToggleButton(checked = session.brushColor == brush.argb, onCheckedChange = {
-                    air.end()
-                    session.chooseBrushColor(brush.argb)
-                }) {
-                    Canvas(Modifier.size(22.dp)) { drawCircle(Color(brush.argb)) }
-                    Text(brush.name)
-                }
-            }
-        }
-        Canvas(Modifier.fillMaxWidth().weight(1f).background(paperColor.copy(alpha = if (air.armed) .32f else .92f), RoundedCornerShape(18.dp))
-            .clip(RoundedCornerShape(18.dp)).pointerInput(air.armed) {
-                if (air.armed) return@pointerInput
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    fun point(p: Offset) = Vector3((p.x / size.width - .5f) * .9f,
-                        1.35f + (.5f - p.y / size.height) * .50f, -air.depth)
-                    air.add(point(down.position), session)
-                    while (true) {
-                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
-                        air.add(point(change.position), session)
-                        change.consume()
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        if (emulatorPointer) EmulatorInk(session)
+        else if (!air.armed) AirPointerInput(session)
+        Column(
+            Modifier.padding(bottom = 12.dp).clip(RoundedCornerShape(26.dp))
+                .backgroundMaterial(enable = true, style = Material.Regular).padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(when {
+                    air.count >= 4096 -> "笔迹已满，撤销或完成召唤"
+                    air.armed -> "右手捏合落笔，松开停笔"
+                    else -> "在上方空间拖动落笔"
+                })
+                Spacer(Modifier.width(6.dp))
+                BRUSH_COLORS.forEach { brush ->
+                    ToggleButton(checked = session.brushColor == brush.argb, onCheckedChange = {
+                        air.end()
+                        session.chooseBrushColor(brush.argb)
+                    }, modifier = Modifier.size(44.dp).semantics { contentDescription = brush.name }) {
+                        Canvas(Modifier.size(18.dp)) { drawCircle(Color(brush.argb)) }
                     }
-                    air.end()
                 }
-            }) {
-            air.version
-            if (air.armed) {
-                air.projection().forEach { drawStroke(it, size.width, size.height) }
-            } else {
-                fun screen(p: Vector3) = Offset((.5f + p.x / .9f) * size.width, (.5f - (p.y - 1.35f) / .50f) * size.height)
-                air.lines.forEach { line ->
-                    line.points.zipWithNext { a, b ->
-                        drawLine(Color(line.color), screen(a), screen(b), line.width, StrokeCap.Round,
-                            alpha = if (a.z == -air.depth) 1f else .35f)
+                if (!air.tracking) {
+                    Button(onClick = {
+                        activity?.let { ActivityCompat.requestPermissions(it, arrayOf(HAND_TRACKING_PERMISSION), 613) }
+                    }) { Text("启用手势") }
+                } else {
+                    ToggleButton(checked = air.armed, onCheckedChange = { air.end(); air.armed = it }) {
+                        Text(if (air.armed) "暂停手绘" else "开启手绘")
                     }
                 }
             }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            listOf("近" to .85f, "中" to 1.15f, "远" to 1.45f).forEach { (name, distance) ->
-                ToggleButton(checked = air.depth == distance, enabled = !air.armed,
-                    onCheckedChange = { air.depth = distance }) { Text(name) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!air.armed) {
+                    listOf("近" to .85f, "中" to 1.15f, "远" to 1.45f).forEach { (name, distance) ->
+                        ToggleButton(checked = air.depth == distance, onCheckedChange = { air.depth = distance }) { Text(name) }
+                    }
+                }
+                Button(onClick = air::undo, enabled = air.count > 0) { Text("撤销") }
+                Button(onClick = air::clear, enabled = air.count > 0) { Text("清空") }
+                Button(onClick = { exit(false) }) { Text("返回画布") }
+                Button(onClick = { exit(true) }, enabled = air.count >= 2 && !closing) { Text("召唤" + session.pet.archiveName) }
             }
-            Spacer(Modifier.weight(1f))
-            Button(onClick = air::undo, enabled = air.count > 0) { Text("撤销") }
-            Button(onClick = air::clear, enabled = air.count > 0) { Text("清空") }
-            Button(onClick = { exit(true) }, enabled = air.count >= 2 && !closing) { Text("完成并召唤" + session.pet.archiveName) }
         }
     }
 }
-
 @Composable
 internal fun AirStage(session: WorkMateSession) {
     val air = session.air
@@ -227,7 +306,7 @@ internal fun AirStage(session: WorkMateSession) {
         while (true) {
             withFrameNanos { }
             if (rendered != air.version) {
-                scene.update(air.lines)
+                scene.update(air.lines.filterNot { it.windowInk })
                 rendered = air.version
             }
         }
@@ -286,7 +365,7 @@ private class AirRenderer {
     fun update(lines: List<AirLine>) {
         var slot = 0
         for (line in lines) {
-            for (start in 0 until line.points.lastIndex step 48) {
+            for (start in 0 until line.points.lastIndex.coerceAtLeast(1) step 48) {
                 val end = minOf(start + 48, line.points.lastIndex)
                 val old = sections.getOrNull(slot)
                 if (old?.line !== line) {
@@ -316,6 +395,18 @@ private class AirRenderer {
         val vertices = mutableListOf<Vector3>()
         val indices = mutableListOf<Int>()
         val radius = line.width * .00048f
+        if (start == end) {
+            val center = line.points[start]
+            for (i in 0 until 12) {
+                val angle = i * Math.PI / 6
+                vertices.add(root.convertPositionFrom(Vector3(
+                    center.x + radius * kotlin.math.cos(angle).toFloat(),
+                    center.y + radius * kotlin.math.sin(angle).toFloat(), center.z,
+                ), null))
+                if (i >= 2) indices.addAll(listOf(0, i - 1, i))
+            }
+            return MeshResource.createWithMeshModel(MeshModel(vertices, indices), name = "ink-dot")
+        }
         // Crossed strips keep the brush visible from above and from either side.
         val axes = listOf(Vector3(radius, 0f, 0f), Vector3(0f, radius, 0f), Vector3(0f, 0f, radius))
         for (i in start..end) {
