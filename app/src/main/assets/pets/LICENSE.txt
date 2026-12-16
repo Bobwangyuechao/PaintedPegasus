@@ -9,4 +9,4 @@ https://creativecommons.org/publicdomain/zero/1.0/
 
 Local adaptations: geometry reduction, model normalization, custom skinning and animations, materials, golden retriever coat strands, and hologram meshes.
 
-Current cat.glb and dog.glb use original meshes and textures generated with PICO AI Generation Service from AI-generated reference images. The existing project pet animations were retargeted to the new meshes.
+Current cat-entrance.glb and dog.glb use meshes and textures generated with PICO AI Generation Service from AI-generated reference images. Local adaptations include facial proportions, coats, blink, walk, trot and interaction animations.

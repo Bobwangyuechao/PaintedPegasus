@@ -62,7 +62,7 @@ fun HorseFilmWindow(pet: Pet) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 when (pet) {
-                    Pet.DOG -> "${pet.archiveName} · 比格犬介绍"
+                    Pet.DOG -> "${pet.archiveName} · 狗狗介绍"
                     Pet.DRAGON -> "${pet.archiveName} · 龙的介绍"
                     Pet.CAT -> "${pet.archiveName} · 虎斑猫介绍"
                     else -> "青霆 · 战马介绍"

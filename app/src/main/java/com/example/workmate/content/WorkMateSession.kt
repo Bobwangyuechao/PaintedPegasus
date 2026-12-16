@@ -67,27 +67,56 @@ class WorkMateSession {
         private set
     var isHorseArrived by mutableStateOf(false)
         private set
-    var isOutlineClosed by mutableStateOf(false)
+    private var draftClosed by mutableStateOf(false)
+    private var replay by mutableStateOf<AlbumDrawing?>(null)
+    internal var albumOpen by mutableStateOf(false)
         private set
+    internal val isAlbumReplay get() = replay != null
+    internal val air = AirDrawing()
+    internal var airResult by mutableStateOf<List<PaintStroke>?>(null)
+        private set
+    val isOutlineClosed get() = isAlbumReplay || airResult != null || draftClosed
+
+    internal fun summonAir(points: List<PaintStroke>) {
+        if (points.isEmpty() || isTransformed || hasPendingSummon) return
+        airResult = points
+        hasPendingSummon = true
+    }
     internal var hasPendingSummon by mutableStateOf(false)
         private set
     // Use immutable snapshots rather than SnapshotStateList here. WorkMateSession
     // is created from SpatialApplication.onCreate; SnapshotStateList's persistent
     // collection initialization blocked the emulator's startup thread long enough
     // to trigger an ANR before the first window appeared.
-    var strokes by mutableStateOf(emptyList<PaintStroke>())
-        private set
+    private var draftStrokes by mutableStateOf(emptyList<PaintStroke>())
+    val strokes get() = replay?.strokes ?: airResult ?: draftStrokes
     var guideIndices by mutableStateOf(emptyList<Int>())
         private set
     private var traceGroups by mutableStateOf(emptyList<TraceGroup>())
 
-    var pet by mutableStateOf(Pet.HORSE)
-        private set
+    private var draftPet by mutableStateOf(Pet.HORSE)
+    val pet get() = replay?.pet ?: draftPet
+
+    internal fun openAlbum() {
+        if (!isTransformed && !hasPendingSummon) albumOpen = true
+    }
+
+    internal fun closeAlbum() {
+        albumOpen = false
+    }
+
+    // A saved work only shadows the canvas. Returning restores the original undo history too.
+    internal fun replayDrawing(drawing: AlbumDrawing) {
+        if (!albumOpen || isTransformed || hasPendingSummon) return
+        replay = drawing
+        albumOpen = false
+        hasPendingSummon = true
+    }
 
     fun choosePet(selection: Pet) {
-        if (isTransformed || pet == selection) return
+        if (isTransformed || albumOpen || isAlbumReplay || pet == selection) return
         clearDrawing()
-        pet = selection
+        draftPet = selection
     }
 
     fun chooseBrushSize(size: Float) { brushSize = size.coerceIn(2f, 24f) }
@@ -99,11 +128,11 @@ class WorkMateSession {
     }
     /** Snap to the contour and follow the direction established by the second point. */
     fun addGuidePoint(index: Int, guide: List<Pair<Float, Float>>): Boolean {
-        if (isOutlineClosed || guide.isEmpty() || index !in guide.indices) return false
+        if (albumOpen || isOutlineClosed || index !in guide.indices) return false
 
         if (guideIndices.isEmpty()) {
             guideIndices = listOf(index)
-            strokes = strokes + PaintStroke(listOf(guide[index]), brushColor, brushSize)
+            draftStrokes = listOf(PaintStroke(listOf(guide[index]), brushColor, brushSize))
             traceGroups = traceGroups + TraceGroup(strokeCount = 1, anchorCount = 1, closedOutline = false)
             return true
         }
@@ -121,20 +150,16 @@ class WorkMateSession {
         for (step in 1..steps) {
             val next = (last + step * direction + guide.size) % guide.size
             val previousPoint = guide[guideIndices.last()]
+            draftStrokes = draftStrokes + PaintStroke(listOf(previousPoint, guide[next]), brushColor, brushSize)
+            guideIndices = guideIndices + next
+            addedStrokes++
+            addedAnchors++
             if (next == guideIndices.first()) {
-                strokes = strokes + PaintStroke(listOf(previousPoint, guide[next]), brushColor, brushSize)
-                guideIndices = guideIndices + next
-                addedStrokes++
-                addedAnchors++
-                isOutlineClosed = true
+                draftClosed = true
                 hasPendingSummon = true
                 closed = true
                 break
             }
-            strokes = strokes + PaintStroke(listOf(previousPoint, guide[next]), brushColor, brushSize)
-            guideIndices = guideIndices + next
-            addedStrokes++
-            addedAnchors++
         }
         if (addedStrokes == 0) return false
         traceGroups = traceGroups + TraceGroup(addedStrokes, addedAnchors, closed)
@@ -149,22 +174,23 @@ class WorkMateSession {
         else (guideIndices.last() + traceDirection(contourSize) + contourSize) % contourSize
 
     fun undo() {
-        if (traceGroups.isEmpty()) return
+        if (albumOpen || isAlbumReplay || traceGroups.isEmpty()) return
         val group = traceGroups.last()
         traceGroups = traceGroups.dropLast(1)
-        strokes = strokes.dropLast(group.strokeCount.coerceAtMost(strokes.size))
+        draftStrokes = draftStrokes.dropLast(group.strokeCount)
         guideIndices = guideIndices.dropLast(group.anchorCount.coerceAtMost(guideIndices.size))
         if (group.closedOutline) {
-            isOutlineClosed = false
+            draftClosed = false
             hasPendingSummon = false
         }
     }
 
     fun clearDrawing() {
-        strokes = emptyList()
+        if (albumOpen || isAlbumReplay) return
+        draftStrokes = emptyList()
         guideIndices = emptyList()
         traceGroups = emptyList()
-        isOutlineClosed = false
+        draftClosed = false
         hasPendingSummon = false
     }
 
@@ -179,6 +205,9 @@ class WorkMateSession {
     fun finishEntrance() { isEntranceComplete = true }
     fun finishHorseArrival() { isHorseArrived = true }
     fun redraw() {
+        airResult = null
+        albumOpen = isAlbumReplay
+        replay = null
         isEntranceComplete = false
         isHorseArrived = false
         isTransformed = false

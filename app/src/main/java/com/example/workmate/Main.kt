@@ -4,6 +4,8 @@ import androidx.compose.ui.unit.dp
 import com.example.workmate.content.BRUSH_WINDOW_ID
 import com.example.workmate.content.BrushToolsWindow
 import com.example.workmate.content.CanvasWindow
+import com.example.workmate.content.AIR_STAGE_ID
+import com.example.workmate.content.AirStage
 import com.example.workmate.content.HORSE_FILM_WINDOW_ID
 import com.example.workmate.content.HORSE_WINDOW_ID
 import com.example.workmate.content.HorseFilmWindow
@@ -26,8 +28,12 @@ import com.pico.spatial.ui.foundation.dsl.WorldScale
 fun mainApp(scope: SpatialAppScope) = with(scope) {
     val session = WorkMateSession()
 
+    Stage(id = AIR_STAGE_ID) {
+        PicoTheme { AirStage(session) }
+    }
+
     Stage(id = ROOM_STAGE_ID) {
-        PicoTheme { RoomHorseStage(session.roomPlacement, session.pet, session.strokes.lastOrNull()?.color ?: session.brushColor) }
+        PicoTheme { RoomHorseStage(session.roomPlacement, session.pet, session.drawingPrimaryColor?.argb ?: session.brushColor) }
     }
 
     DefaultWindowContainer {

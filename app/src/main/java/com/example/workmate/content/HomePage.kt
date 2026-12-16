@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -68,14 +69,17 @@ import com.pico.spatial.ui.platform.Material
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import com.pico.spatial.ui.platform.containers.OpenStageResult
 import com.pico.spatial.ui.platform.containers.StageStyle
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 const val PET_WINDOW_ID = "MagicHorsePetPicker"
 const val BRUSH_WINDOW_ID = "MagicHorseBrushTools"
 const val HORSE_WINDOW_ID = "MagicHorseWorkshop"
 
-private val paperColor = Color(0xFFFFFCF4) // design-style: fixed-figma-color canvas-paper
+internal val paperColor = Color(0xFFFFFCF4) // design-style: fixed-figma-color canvas-paper
 private val guideInkColor = Color(BRUSH_COLORS.first().argb)
 private val nextAnchorColor = Color(0xFFFFB547) // design-style: fixed-figma-color canvas-start-anchor
 private val panelShape = RoundedCornerShape(24.dp)
@@ -129,8 +133,25 @@ fun CanvasWindow(session: WorkMateSession) {
     val pet = session.pet
     val guide = guides.getValue(pet)
     val navigator = LocalSpatialNavigator.current
+    val context = LocalContext.current.applicationContext
+    val album = remember(context) { InkAlbum(context.filesDir.resolve("ink-album")) }
+    val scope = rememberCoroutineScope()
+    var albumPage by remember { mutableStateOf(0) }
+    var saveFailed by remember { mutableStateOf(false) }
     var reveal by remember(pet, session.hasPendingSummon) { mutableStateOf(0f) }
-    LaunchedEffect(navigator, session.isTransformed, session.hasPendingSummon) {
+    var openingAir by remember { mutableStateOf(false) }
+    var airError by remember { mutableStateOf(false) }
+    LaunchedEffect(navigator, session.isTransformed, session.hasPendingSummon, session.albumOpen, session.air.active) {
+        if (session.air.active) {
+            navigator.closeWindowContainer(PET_WINDOW_ID)
+            navigator.closeWindowContainer(BRUSH_WINDOW_ID)
+            return@LaunchedEffect
+        }
+        if (session.albumOpen) {
+            navigator.closeWindowContainer(PET_WINDOW_ID)
+            navigator.closeWindowContainer(BRUSH_WINDOW_ID)
+            return@LaunchedEffect
+        }
         if (session.hasPendingSummon) {
             val start = withFrameNanos { it }
             while (reveal < 1f) {
@@ -139,8 +160,19 @@ fun CanvasWindow(session: WorkMateSession) {
             withFrameNanos { }
         }
         if (session.summonCompletedDrawing()) {
-            navigator.closeWindowContainer(PET_WINDOW_ID)
-            navigator.closeWindowContainer(BRUSH_WINDOW_ID)
+            if (!session.isAlbumReplay) {
+                val drawing = AlbumDrawing(session.pet, session.strokes)
+                scope.launch {
+                    saveFailed = try {
+                        withContext(Dispatchers.IO) { album.save(drawing) }
+                        false
+                    } catch (_: IOException) {
+                        true
+                    }
+                }
+                navigator.closeWindowContainer(PET_WINDOW_ID)
+                navigator.closeWindowContainer(BRUSH_WINDOW_ID)
+            }
             navigator.openWindowContainer(HORSE_WINDOW_ID)
         } else if (!session.isTransformed) {
             // Stagger secondary surfaces so the emulator can finish creating each window.
@@ -151,14 +183,24 @@ fun CanvasWindow(session: WorkMateSession) {
         }
     }
 
-    if (!session.isTransformed) {
+    if (session.air.active) {
+        AirControls(session)
+    } else if (session.albumOpen) {
+        InkAlbumWindow(
+            album = album,
+            pageIndex = albumPage,
+            onTurn = { albumPage = it },
+            onReplay = session::replayDrawing,
+            onClose = session::closeAlbum,
+        )
+    } else if (!session.isTransformed) {
         Column(
             Modifier.fillMaxSize().padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("${pet.archiveName} · ${pet.label}的轮廓", color = PicoTheme.colorScheme.labelPrimary, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                    Text("画布 · ${pet.archiveName}", color = PicoTheme.colorScheme.labelPrimary, fontWeight = FontWeight.Bold, fontSize = 22.sp)
                     Text("从轮廓任意一点起笔，拖动或逐点点击。", color = PicoTheme.colorScheme.labelSecondary, fontSize = 12.sp)
                 }
                 Text(
@@ -166,14 +208,39 @@ fun CanvasWindow(session: WorkMateSession) {
                     color = PicoTheme.colorScheme.labelSecondary,
                     fontSize = 12.sp,
                 )
+                Button(
+                    enabled = !openingAir && !session.hasPendingSummon,
+                    modifier = Modifier.padding(start = 16.dp),
+                    onClick = {
+                        openingAir = true
+                        scope.launch {
+                            try {
+                                airError = navigator.openStage(AIR_STAGE_ID, StageStyle.Mixed) != OpenStageResult.Allowed
+                                if (!airError) session.air.active = true
+                            } finally {
+                                openingAir = false
+                            }
+                        }
+                    },
+                ) { Text("空间绘画") }
+                Button(
+                    onClick = {
+                        albumPage = 0
+                        session.openAlbum()
+                    },
+                    enabled = !session.hasPendingSummon && !openingAir,
+                    modifier = Modifier.padding(start = 16.dp),
+                ) { Text("神笔图鉴") }
             }
 
             TraceCanvas(session, Modifier.weight(1f).fillMaxWidth().clip(panelShape), reveal)
 
             Text(
                 if (session.hasPendingSummon) "正在召唤${pet.archiveName}…"
+                else if (airError) "空间模式暂时无法打开，请稍后重试。"
+                else if (saveFailed) "上次作品未能存入图鉴，请检查设备剩余空间。"
                 else if (session.isOutlineClosed) "轮廓已完成，可撤销最后一笔后重新召唤。"
-                else "描完一圈，自动召唤${pet.archiveName}。",
+                else "描完一圈，自动召唤${pet.archiveName}并收进图鉴。",
                 color = PicoTheme.colorScheme.labelSecondary,
                 fontSize = 11.sp,
             )
@@ -312,7 +379,8 @@ fun HorseWorkshopWindow(session: WorkMateSession) {
     val finalStroke = drawing.lastOrNull { it.points.size >= 2 }
     var drawingBounds by remember { mutableStateOf<Rect?>(null) }
     var entranceTime by remember(session.isTransformed) { mutableStateOf(0f) }
-    val showArchive = session.isHorseArrived
+    var archiveAlpha by remember(session.isHorseArrived) { mutableStateOf(0f) }
+    val showArchive = session.isHorseArrived && archiveAlpha > 0f
 
     LaunchedEffect(session.isTransformed) {
         if (session.isTransformed) {
@@ -348,9 +416,15 @@ fun HorseWorkshopWindow(session: WorkMateSession) {
     LaunchedEffect(scene.value, session.isHorseArrived, room.active) {
         val activeScene = scene.value ?: return@LaunchedEffect
         if (session.isHorseArrived && !room.active) {
+            val start = withFrameNanos { it }
+            var previous = start
             while (true) {
-                activeScene.keepIdlePlaying()
-                delay(160)
+                val frame = withFrameNanos { it }
+                activeScene.keepIdlePlaying(((frame - previous) / 1e9f).coerceAtMost(.2f))
+                previous = frame
+                if (archiveAlpha < 1f) {
+                    archiveAlpha = smoothStep(((frame - start) / 1e9f - .5f) / .32f)
+                } else delay(75)
             }
         }
     }
@@ -401,6 +475,7 @@ fun HorseWorkshopWindow(session: WorkMateSession) {
             if (showArchive && !room.active) {
                 Column(
                     modifier = Modifier.align(Alignment.CenterEnd)
+                        .alpha(archiveAlpha)
                         .padding(end = 24.dp)
                         .fillMaxWidth(.26f)
                         .clip(RoundedCornerShape(22.dp))
@@ -446,6 +521,7 @@ fun HorseWorkshopWindow(session: WorkMateSession) {
                         when {
                             !session.isEntranceComplete -> "${pet.archiveName}正在显形"
                             !session.isHorseArrived -> "${pet.archiveName}正在靠近"
+                            !showArchive -> "${pet.archiveName}向你打招呼"
                             roomError -> "暂时无法打开房间放置"
                             else -> "${pet.archiveName}停在正前方"
                         },
@@ -480,19 +556,20 @@ fun HorseWorkshopWindow(session: WorkMateSession) {
                                 navigator.closeWindowContainer(HORSE_FILM_WINDOW_ID)
                                 navigator.closeWindowContainer(HORSE_WINDOW_ID)
                             },
-                            modifier = Modifier.semantics { contentDescription = "返回描摹画布并保留当前${pet.label}线稿" },
-                        ) { Text("返回描摹") }
-                        Button(
-                            onClick = {
-                                scene.value?.destroy()
-                                scene.value = null
-                                session.clearDrawing()
-                                session.redraw()
-                                navigator.closeWindowContainer(HORSE_FILM_WINDOW_ID)
-                                navigator.closeWindowContainer(HORSE_WINDOW_ID)
-                            },
-                            modifier = Modifier.semantics { contentDescription = "清空当前${pet.label}线稿并重新描画" },
-                        ) { Text("重新画${pet.label}") }
+                        ) { Text(if (session.isAlbumReplay) "返回图鉴" else "返回描摹") }
+                        if (!session.isAlbumReplay && session.airResult == null) {
+                            Button(
+                                onClick = {
+                                    scene.value?.destroy()
+                                    scene.value = null
+                                    session.clearDrawing()
+                                    session.redraw()
+                                    navigator.closeWindowContainer(HORSE_FILM_WINDOW_ID)
+                                    navigator.closeWindowContainer(HORSE_WINDOW_ID)
+                                },
+                                modifier = Modifier.semantics { contentDescription = "清空当前${pet.label}线稿并重新描画" },
+                            ) { Text("重新画${pet.label}") }
+                        }
                     }
                 }
             }
@@ -560,10 +637,11 @@ private fun RoomPlacementControls(state: RoomPlacementState, pet: Pet, onExit: (
     }
     val guidance = when {
         !state.ready -> null
+        state.touchFeedback != null -> state.touchFeedback
         state.waveFeedback != null -> state.waveFeedback
         state.moving -> "${pet.archiveName}正在走向落点"
         state.waitingForPermission -> "授权空间数据后即可扫描地面"
-        state.demo || state.floorTriangles.isNotEmpty() -> "点击青色范围内的空地"
+        state.demo || state.floorTriangles.isNotEmpty() -> "点地面引导移动，点${pet.archiveName}互动"
         state.scanTimedOut -> "可切回演示地面继续体验"
         else -> "请看向前方空地"
     }
@@ -586,7 +664,7 @@ private fun RoomPlacementControls(state: RoomPlacementState, pet: Pet, onExit: (
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(it, style = typography.bodyMedium, color = colors.labelPrimary)
                 if (state.handTrackingReady && (spots.isNotEmpty() || state.floorTriangles.isNotEmpty())) {
-                    Text("张手左右挥动，呼唤${pet.archiveName}", style = typography.bodySmall, color = colors.labelSecondary)
+                    Text("挥手呼唤，向${pet.archiveName}伸出手掌并停留", style = typography.bodySmall, color = colors.labelSecondary)
                 }
             }
         }
@@ -626,15 +704,15 @@ private fun RoomPlacementControls(state: RoomPlacementState, pet: Pet, onExit: (
                 Button(onClick = {
                     state.requestEyeTracking = true
                     ActivityCompat.requestPermissions(activity, arrayOf(EYE_TRACKING_PERMISSION), 611)
-                }, colors = secondaryButton) {
-                    Text("启用眼动回应", maxLines = 1, softWrap = false)
+                }, enabled = !state.eyeTrackingReady, colors = secondaryButton) {
+                    Text(if (state.eyeTrackingReady) "眼动已开启" else "启用眼动回应", maxLines = 1, softWrap = false)
                 }
             }
         }
     }
 }
 
-private tailrec fun Context.hostActivity(): Activity? = when (this) {
+internal tailrec fun Context.hostActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.hostActivity()
     else -> null
@@ -710,7 +788,7 @@ private fun TraceCanvas(session: WorkMateSession, modifier: Modifier, reveal: Fl
                 }
             },
     ) {
-        val guideOpacity = (1f - reveal * 4f).coerceAtLeast(0f)
+        val guideOpacity = if (session.airResult != null || session.isAlbumReplay) 0f else (1f - reveal * 4f).coerceAtLeast(0f)
         val guideColor = guideInkColor.copy(alpha = .58f * guideOpacity)
         drawPath(
             contourPath(guide, size.width, size.height),
@@ -781,7 +859,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSummoningInk(
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStroke(
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStroke(
     stroke: PaintStroke, width: Float, height: Float, glow: Float = 0f, opacity: Float = 1f,
 ) {
     if (stroke.points.isEmpty()) return

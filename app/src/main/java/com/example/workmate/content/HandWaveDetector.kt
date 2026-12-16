@@ -59,7 +59,7 @@ private val fingers = listOf(
     Index.LITTLE_TIP to Index.LITTLE_INTERMEDIATE,
 )
 
-internal fun HandPose.openWrist(): Vector3? {
+internal fun HandPose.openPalm(): Vector3? {
     val wrist = joint(Index.WRIST)?.position ?: return null
     val index = joint(Index.INDEX_TIP)?.position ?: return null
     val thumb = joint(Index.THUMB_TIP)?.position ?: return null
@@ -69,7 +69,13 @@ internal fun HandPose.openWrist(): Vector3? {
         val middle = joint(middleIndex)?.position ?: return@count false
         wrist.distanceSquared(tip) > 1.25f * wrist.distanceSquared(middle)
     }
-    return wrist.takeIf { extended >= 3 }
+    if (extended < 3) return null
+    val finger = joint(Index.MIDDLE_INTERMEDIATE)?.position ?: return wrist
+    return Vector3(
+        wrist.x + (finger.x - wrist.x) * .48f,
+        wrist.y + (finger.y - wrist.y) * .48f,
+        wrist.z + (finger.z - wrist.z) * .48f,
+    )
 }
 
 private fun Vector3.distanceSquared(other: Vector3): Float {

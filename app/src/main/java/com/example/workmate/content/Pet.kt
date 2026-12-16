@@ -1,11 +1,8 @@
 package com.example.workmate.content
 
-import com.pico.spatial.core.ecs.animation.SpatialAnimation
-import com.pico.spatial.core.ecs.resource.AnimationResource
-
 enum class Pet(val label: String, val archiveName: String, val description: String) {
     HORSE("马", "青霆", "灰黑毛色，面部和胸前披有护甲。"),
-    DOG("狗", "栗栗", "三色比格犬，长垂耳、白色脚掌和翘起的白尖尾巴。"),
+    DOG("狗", "栗栗", "金毛幼犬，毛色浅金，耳朵柔软下垂。"),
     CAT("猫", "橘月", "银灰虎斑、浅绿色眼睛，尾巴上有深色环纹。"),
     DRAGON("龙", "苍芽", "青鳞金腹、长须鹿角，前爪托着宝珠的东方龙。"),
 }
@@ -65,39 +62,24 @@ internal val Pet.roomScale: Float
         Pet.DRAGON -> .66f
     }
 
-internal val Pet.idleClip: Int
-    get() = if (this == Pet.HORSE) 1 else 0
-
-internal fun Pet.playbackClip(
-    animations: List<AnimationResource>,
-    index: Int,
-    name: String,
-): AnimationResource {
-    if (this != Pet.CAT && this != Pet.DOG) return animations[index]
-    val clip = animations.firstOrNull { it.getName() == name } ?: animations[index]
-    return clip.repeat(SpatialAnimation.INFINITE)
-}
-
-internal val Pet.walkClip: Int
-    get() = if (this == Pet.HORSE) 3 else 1
-
-internal val Pet.approachClip: Int
+internal val Pet.trotMetersPerSecond: Float?
     get() = when (this) {
-        Pet.HORSE -> 0
-        Pet.DOG, Pet.CAT, Pet.DRAGON -> walkClip
+        Pet.DOG -> .48f
+        Pet.CAT -> .23f
+        else -> null
     }
+
 internal val Pet.lookHeight: Float
     get() = when (this) {
-        Pet.HORSE -> .61f
-        Pet.DOG -> .36f
-        Pet.CAT -> .23f
+        Pet.HORSE -> .79f
+        Pet.DOG -> .426f
+        Pet.CAT -> .355f
         Pet.DRAGON -> .92f
     }
 
 internal val Pet.assetCredit: String?
     get() = when (this) {
-        Pet.DOG -> "比格犬模型 · Vinish.dev · CC BY 4.0"
-        Pet.CAT -> "3D 模型 · PICO AI 生成"
+        Pet.DOG, Pet.CAT -> "3D 模型 · PICO AI 生成"
         Pet.DRAGON -> "3D 模型 · Grab3D · CC0"
         Pet.HORSE -> null
     }
@@ -116,12 +98,12 @@ internal val Pet.approachEndZ: Float
         Pet.DRAGON -> -.055f
     }
 
-internal val Pet.projectionStartZ: Float
-    get() = if (this == Pet.HORSE) .055f else -.052f
 internal val Pet.displayFacingYaw: Float
     get() = when (this) {
-        Pet.HORSE, Pet.DOG, Pet.CAT -> 0f
-        Pet.DRAGON -> -24f
+        Pet.HORSE -> -31f
+        Pet.DOG -> -26f
+        Pet.CAT -> -23f
+        Pet.DRAGON -> -34f
     }
 
 /** Authored in-place gait speed, measured from the paw joints in the contact phase. */

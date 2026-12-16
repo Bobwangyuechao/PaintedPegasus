@@ -36,7 +36,7 @@ internal class HorseProjection private constructor(
             val baseY = if (pet == Pet.HORSE) mix(-.095f, HORSE_BASE_Y, settle) else pet.displayBaseY
             position = Vector3(0f, baseY, mix(startDepth, SUMMON_START_Z, settle))
             val yaw = when (pet) {
-                Pet.DOG, Pet.CAT -> pet.displayFacingYaw
+                Pet.DOG, Pet.CAT -> 0f
                 Pet.HORSE, Pet.DRAGON -> HORSE_PROFILE_YAW
             }
             eulerAngles = EulerAngles(yaw = yaw)
