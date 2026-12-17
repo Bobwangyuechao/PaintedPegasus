@@ -19,11 +19,13 @@ class TraceStartTest {
         assertFalse(session.summonCompletedDrawing())
 
         session.redraw()
-        assertTrue(session.isOutlineClosed)
+        assertFalse(session.isOutlineClosed)
+        assertTrue(session.strokes.isEmpty())
+        assertTrue(session.guideIndices.isEmpty())
         assertFalse(session.summonCompletedDrawing())
         session.undo()
-        assertFalse(session.isOutlineClosed)
-        assertTrue(session.addGuidePoint(0, contour))
+        assertTrue(session.strokes.isEmpty())
+        listOf(2, 3, 0, 1, 2).forEach { assertTrue(session.addGuidePoint(it, contour)) }
         assertTrue(session.summonCompletedDrawing())
     }
 

@@ -74,6 +74,30 @@ internal enum class HorseSpot(val label: String, val x: Float) {
 }
 
 internal class RoomPlacementState {
+    val palm = PalmSummon()
+    private val landing by androidx.compose.runtime.derivedStateOf {
+        findLanding()
+    }
+
+    fun landingPoint(): Vector3? = landing
+
+    private fun findLanding(): Vector3? {
+        if (demo) return HorseSpot.CENTER.position(0f)
+        if (!demo && floorTriangles.isEmpty()) return null
+        // Prefer a full-body view, then try closer or more distant floor patches.
+        for (step in listOf(0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6)) {
+            for (x in listOf(0f, .45f, -.45f, .9f, -.9f, 1.35f, -1.35f)) {
+                floorPoint(x, -3.5f + .25f * step)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    fun roamTo(point: Vector3) { destination = point }
+    fun toggleExploration() {
+        palm.exploring = !palm.exploring
+        if (!palm.exploring) destination = null
+    }
     var active by mutableStateOf(false)
     var ready by mutableStateOf(false)
     var waitingForPermission by mutableStateOf(false)
@@ -96,6 +120,7 @@ internal class RoomPlacementState {
     private var waveDelay = 0f
 
     fun reactToWave(head: Vector3, forwardX: Float, forwardZ: Float, pet: Pet) {
+        palm.exploring = false
         val length = hypot(forwardX, forwardZ)
         val target = if (length < .15f) null else (0..12).firstNotNullOfOrNull { step ->
             val distance = 1.35f + step * .22f
@@ -131,18 +156,21 @@ internal class RoomPlacementState {
         }.toMap()
 
     fun startDemo() {
+        if (!palm.busy) palm.begin(false)
         demo = true
         waveTarget = null
         destination = null
     }
 
     fun startScan() {
+        palm.begin(false)
         demo = false
         waveTarget = null
         destination = null
     }
 
     fun walkTo(spot: HorseSpot) {
+        palm.exploring = false
         clearWaveFeedback()
         waveTarget = null
         selected = spot
@@ -150,6 +178,8 @@ internal class RoomPlacementState {
     }
 
     fun walkTo(point: Vector3) {
+        if (palm.busy) return
+        palm.exploring = false
         clearWaveFeedback()
         floorPoint(point.x, point.z)?.let {
             waveTarget = null
@@ -169,6 +199,7 @@ internal class RoomPlacementState {
     }
 
     fun reset() {
+        palm.begin(false)
         active = false
         ready = false
         waitingForPermission = false
@@ -249,6 +280,7 @@ internal fun RoomHorseStage(state: RoomPlacementState, pet: Pet, ink: Int) {
             var handStartAttempted = false
             var lastHandData = hands.latestData
             var lastHandAt = 0L
+            var rightPalm: Vector3? = null
             var lastWaveAt: Long? = null
             var eyeStarted = false
             var previous = withFrameNanos { it }
@@ -290,20 +322,31 @@ internal fun RoomHorseStage(state: RoomPlacementState, pet: Pet, ink: Int) {
                     val view = LookRay(headset.position, headset.rotation)
                     val rightX = -view.forwardZ
                     val rightZ = view.forwardX
-                    val left = sample.left?.openPalm()
-                    val right = sample.right?.openPalm()
-                    val leftWaved = leftWave.track(left?.takeIf(view::isRaisedHand), rightX, rightZ, nowMs)
-                    val rightWaved = rightWave.track(right?.takeIf(view::isRaisedHand), rightX, rightZ, nowMs)
-                    val canTouch = state.ready && !state.moving && state.waveTarget == null
-                    val touchLeft = leftHold.update(canTouch && activeScene.reached(view.origin, left), nowMs)
-                    val touchRight = rightHold.update(canTouch && activeScene.reached(view.origin, right), nowMs)
-                    if (state.ready && (leftWaved || rightWaved) &&
-                        (waveAt == null || nowMs - waveAt >= 2_400L)) {
-                        lastWaveAt = nowMs
-                        state.reactToWave(view.origin, view.forwardX, view.forwardZ, pet)
-                    } else if (touchLeft || touchRight) {
-                        activeScene.touch(state, if (touchLeft) left else right)
+                    if (state.palm.busy) {
+                        rightPalm = sample.right?.summoningPalm()?.takeIf {
+                            state.palm.phase != PalmPhase.WAITING || view.isRaisedHand(it)
+                        }
+                    } else {
+                        val left = sample.left?.openPalm()
+                        val right = sample.right?.openPalm()
+                        val leftWaved = leftWave.track(left?.takeIf(view::isRaisedHand), rightX, rightZ, nowMs)
+                        val rightWaved = rightWave.track(right?.takeIf(view::isRaisedHand), rightX, rightZ, nowMs)
+                        val canTouch = state.ready && !state.moving && state.waveTarget == null
+                        val touchLeft = leftHold.update(canTouch && activeScene.reached(view.origin, left), nowMs)
+                        val touchRight = rightHold.update(canTouch && activeScene.reached(view.origin, right), nowMs)
+                        if (state.ready && (leftWaved || rightWaved) &&
+                            (waveAt == null || nowMs - waveAt >= 2_400L)) {
+                            lastWaveAt = nowMs
+                            state.reactToWave(view.origin, view.forwardX, view.forwardZ, pet)
+                        } else if (touchLeft || touchRight) {
+                            activeScene.touch(state, if (touchLeft) left else right)
+                        }
                     }
+                }
+                if (state.palm.busy) {
+                    activeScene.animatePalm(state, elapsed, rightPalm?.takeIf { nowMs - lastHandAt < 160L },
+                        headset?.let { LookRay(it.position, it.rotation) })
+                    continue
                 }
                 state.advanceWave(elapsed)
                 state.moving = activeScene.animate(state, elapsed, look)
@@ -320,6 +363,7 @@ internal fun RoomHorseStage(state: RoomPlacementState, pet: Pet, ink: Int) {
     SpatialView(
         modifier = Modifier.fillMaxSize().pointerInput(context, scene) {
             detectSpatialTapGesture(context, targetedToEntity = TargetEntity.any()) { event ->
+                if (state.palm.busy) return@detectSpatialTapGesture
                 val activeScene = scene ?: return@detectSpatialTapGesture
                 if (event.targetEntity === activeScene.petHitTarget) {
                     activeScene.touch(state)
@@ -357,8 +401,10 @@ private class RoomHorseScene(
     private val horse: Entity,
     private val animator: PetAnimator,
     private val hoofAudio: HoofAudio?,
+    private val voice: PetVoice,
     private val pet: Pet,
 ) {
+    private var tripLength = 0f
     private var position: Vector3? = null
     private var yaw = 0f
     private var speed = 0f
@@ -371,6 +417,9 @@ private class RoomHorseScene(
     private var drawnTriangles = emptyList<FloorTriangle>()
 
     fun resetHorse() {
+        poseHeld = false
+        voice.reset()
+        tripLength = 0f
         hoofAudio?.stop()
         wasWalking = false
         approaching = false
@@ -388,6 +437,7 @@ private class RoomHorseScene(
     }
 
     fun destroy() {
+        voice.close()
         hoofAudio?.close()
         root.destroy()
         trail.close()
@@ -417,6 +467,7 @@ private class RoomHorseScene(
         touchTime = 1.8f
         orbitCenter = palm
         animator.touch()
+        voice.respond(floatTime)
         state.touchFeedback = when (pet) {
             Pet.HORSE -> "青霆低下头，向你靠近"
             Pet.CAT -> "橘月蹭了蹭你"
@@ -426,6 +477,16 @@ private class RoomHorseScene(
     }
 
     fun showFloor(state: RoomPlacementState) {
+        if (state.palm.busy) {
+            floorHitTarget.enabled = false
+            petHitTarget.enabled = false
+            demoGrid.enabled = false
+            floorOutline.enabled = false
+            rings.values.forEach { it.enabled = false }
+            destinationRing.enabled = false
+            return
+        }
+        petHitTarget.enabled = true
         val spots = state.spots
         val floorHeight = if (state.demo) 0f else state.floorTriangles.minByOrNull { abs(it.a.y) }?.a?.y
         floorHitTarget.enabled = floorHeight != null
@@ -467,9 +528,108 @@ private class RoomHorseScene(
         }
     }
 
+    private var simulatedEye: Vector3? = null
+    private var poseHeld = false
+    private val seal by lazy { PalmSeal(root) }
+    private var wanderDelay = 2f
+    private var wanderStep = 0
+
+    fun animatePalm(state: RoomPlacementState, dt: Float, hand: Vector3?, view: LookRay?) {
+        val ritual = state.palm
+        val currentEye = view?.origin ?: Vector3(0f, 1.55f, 0f)
+        if (!ritual.simulate || ritual.anchor == null) simulatedEye = currentEye
+        val eye = if (ritual.simulate) simulatedEye ?: currentEye else currentEye
+        val forwardX = view?.forwardX ?: 0f
+        val forwardZ = view?.forwardZ ?: -1f
+        val mock = Vector3(eye.x + forwardX * .78f, eye.y - .15f, eye.z + forwardZ * .78f)
+        val previous = ritual.phase
+        val floor = if (previous == PalmPhase.JUMP) ritual.landing else state.landingPoint()
+        ritual.advance(dt, hand, mock, floor)
+        // Continue checking the floor, but keep the whole miniature and its seal
+        // at the last rendered pose until the user explicitly releases them.
+        if (poseHeld) {
+            if (ritual.holdingSimulation) return
+            animator.resumeIdlePose()
+            poseHeld = false
+        }
+        floatTime += dt
+        if (ritual.phase == PalmPhase.WAITING) {
+            if (horse.enabled) horse.enabled = false
+            seal.hide()
+            return
+        }
+        val palm = requireNotNull(ritual.anchor)
+        val start = Vector3(palm.x, palm.y + .018f, palm.z)
+        val jumping = ritual.phase == PalmPhase.JUMP || ritual.phase == PalmPhase.LANDED
+        val birth = if (ritual.phase == PalmPhase.FORMING) ritual.time else 1.25f
+        val jump = if (jumping) (ritual.time / 1.12f).coerceIn(0f,1f) else 0f
+        val t = smoothStep(jump)
+        val growth = smoothStep((jump-.18f)/.82f)
+        seal.draw(start, floatTime, smoothStep(birth/.38f) * (1f - smoothStep(jump/.36f)))
+        val size = smoothStep((birth-.25f)/.88f)
+        if (size <= .01f) return
+        val mini = (.084f / pet.lookHeight).coerceIn(.08f,.23f)
+        val scale = pet.roomScale * size * (mini + (1f-mini)*growth)
+        val at = blendPoint(start, ritual.landing ?: start, t)
+        val rise = 4f*jump*(1f-jump)*.32f
+        val lift = if (pet == Pet.DRAGON) .094f * scale / pet.roomScale else 0f
+        val feet = Vector3(at.x, at.y + rise + lift, at.z)
+        val glance = smoothStep((birth-.68f)/.55f)
+        yaw = palmYaw(yaw, feet, eye, glance, t)
+        val tilt = -6f * glance * (1f-t)
+        horse.components[TransformComponent::class.java]?.apply {
+            position = root.convertPositionFrom(feet, null)
+            scaleVector = Vector3(scale, scale, scale)
+            eulerAngles = EulerAngles(yaw = yaw, pitch = tilt)
+        }
+        if (!horse.enabled) horse.enabled = true
+        if (ritual.holdingSimulation) {
+            animator.holdIdlePose()
+            poseHeld = true
+        } else {
+            if (!ritual.simulate && previous == PalmPhase.FORMING && ritual.phase == PalmPhase.HELD) {
+                animator.look(eye.x < at.x)
+            }
+            animator.rest(dt)
+        }
+        if (ritual.phase == PalmPhase.LANDED) {
+            position = ritual.landing
+            animator.arrive()
+            voice.greet(floatTime)
+            wanderDelay = 2.2f
+        }
+    }
+
+    private fun explore(state: RoomPlacementState, at: Vector3, dt: Float) {
+        if (!state.palm.exploring || state.waveTarget != null || touchTime > 0f) return
+        val goal = state.destination
+        if (goal != null && hypot(at.x-goal.x, at.z-goal.z) > .018f) {
+            if (state.floorPoint(goal.x, goal.z) != null) return
+            state.roamTo(at)
+        }
+        wanderDelay -= dt
+        if (wanderDelay > 0f) return
+        wanderDelay = 3.5f
+        repeat(12) {
+            val angle = (++wanderStep) * 2.4f
+            val x = at.x + .83f * cos(angle)
+            val z = at.z + .83f * sin(angle)
+            if (state.demo && (z > -2.85f || z < -4.6f || x < -.45f)) return@repeat
+            val next = state.floorPoint(x,z) ?: return@repeat
+            if ((1..8).all { i ->
+                    val p = blendPoint(at, next, i/8f)
+                    state.floorPoint(p.x,p.z)?.let { abs(it.y-at.y) < .06f } == true
+                }) {
+                state.roamTo(next)
+                return
+            }
+        }
+    }
+
     fun animate(state: RoomPlacementState, elapsed: Float, look: LookRay?): Boolean {
         val at = position ?: (state.spots[HorseSpot.CENTER] ?: state.spots.values.firstOrNull()
             ?: state.destination ?: return false)
+        explore(state, at, elapsed)
         val goal = state.destination ?: at
         val dx = goal.x - at.x
         val dz = goal.z - at.z
@@ -488,7 +648,7 @@ private class RoomHorseScene(
                 touchTime = 0f
                 state.touchFeedback = null
             }
-            val delta = if (wave != null) bearing(at, wave) else angle
+            val delta = if (wave != null) turnTo(at, wave) else angle
             yaw += delta.coerceIn(-maxTurn * elapsed, maxTurn * elapsed)
         }
 
@@ -506,6 +666,8 @@ private class RoomHorseScene(
             state.floorPoint(x, z) ?: state.floorPoint(at.x + dx * step / distance, at.z + dz * step / distance) ?: at
         } else at
         val travelled = hypot(next.x - at.x, next.z - at.z)
+        voice.update(floatTime)
+        tripLength += travelled
         val stepping = travelled > 0f
         val moving = stepping || turning
         position = next
@@ -521,10 +683,14 @@ private class RoomHorseScene(
             val rate = if (isDragon) .65f + .35f * ratio else ratio.coerceAtLeast(if (turning) .45f else .18f)
             animator.move(rate)
         } else {
-            if (approaching && !walking && wave == null) animator.arrive()
+            if (approaching && !walking && wave == null) {
+                animator.arrive()
+                if (tripLength >= .18f) voice.greet(floatTime)
+            }
+            if (!walking) tripLength = 0f
             approaching = false
             val hit = look != null && wave == null && touchTime <= 0f && look.hits(next, pet.lookHeight)
-            val delta = if (hit) bearing(next, requireNotNull(look).origin) else 0f
+            val delta = if (hit) turnTo(next, requireNotNull(look).origin) else 0f
             if (attention.update(hit, elapsed)) animator.look(delta >= 0f)
             yaw += attention.bodyTurn(delta, elapsed)
             animator.rest(elapsed)
@@ -538,10 +704,7 @@ private class RoomHorseScene(
         return moving
     }
 
-    private fun bearing(at: Vector3, target: Vector3): Float {
-        val heading = Math.toDegrees(atan2(target.x - at.x, target.z - at.z).toDouble()).toFloat()
-        return shortestTurn(heading - yaw)
-    }
+    private fun turnTo(at: Vector3, target: Vector3) = shortestTurn(headingTo(at, target) - yaw)
 
     private fun placeModel(next: Vector3, angle: Float, stepping: Boolean) {
         val isDragon = pet == Pet.DRAGON
@@ -564,13 +727,13 @@ private class RoomHorseScene(
             scale += (.095f - scale) * blend
             shade *= 1f - blend
         }
-        horse.enabled = true
         horse.components[TransformComponent::class.java]?.apply {
             position = root.convertPositionFrom(Vector3(x, next.y + lift, z), null)
             val roll = if (isDragon && stepping) (angle * -.075f).coerceIn(-6f, 6f) else 0f
             eulerAngles = EulerAngles(yaw = facing, roll = roll)
-            if (isDragon) scaleVector = Vector3(scale, scale, scale)
+            scaleVector = Vector3(scale, scale, scale)
         }
+        if (!horse.enabled) horse.enabled = true
         shadow.place(root.convertPositionFrom(Vector3(next.x, next.y + .004f, next.z), null), yaw, shade)
     }
 
@@ -629,7 +792,7 @@ private class RoomHorseScene(
             return RoomHorseScene(
                 root, hitTarget, demoGrid, floorOutline, outlineMaterial, rings, destination, petHitTarget,
                 ContactShadow(root, pet, pet.roomScale), InkTrail(root, pet, ink), horse,
-                PetAnimator(pet, skeleton), hoofAudio, pet,
+                PetAnimator(pet, skeleton), hoofAudio, PetVoice.load(horse, pet, interactive = true), pet,
             )
         }
 
@@ -658,6 +821,15 @@ private class RoomHorseScene(
 }
 
 internal fun shortestTurn(delta: Float) = ((delta % 360f + 540f) % 360f) - 180f
+
+private fun headingTo(at: Vector3, target: Vector3) =
+    Math.toDegrees(atan2(target.x - at.x, target.z - at.z).toDouble()).toFloat()
+
+internal fun palmYaw(previous: Float, feet: Vector3, eye: Vector3, glance: Float, jumpBlend: Float): Float {
+    val target = headingTo(feet, eye) + (44f - 21f * glance) * (1f - jumpBlend)
+    // Keep an absolute orientation continuous across the +/-180 degree boundary.
+    return previous + shortestTurn(target - previous)
+}
 
 private data class LookRay(val origin: Vector3, val rotation: Quat) {
     val forwardX get() = -2f * (rotation.x * rotation.z + rotation.w * rotation.y)

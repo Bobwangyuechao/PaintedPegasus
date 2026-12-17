@@ -21,14 +21,30 @@ class AssemblyScene private constructor(
     private val shadow: ContactShadow,
     private val petOpacity: OpacityControllerComponent,
     private val hoofAudio: HoofAudio?,
+    private val voice: PetVoice,
     private var projection: HorseProjection?,
     private val pet: Pet,
 ) {
+    lateinit var content: com.pico.spatial.core.container.SpatialViewContent
+    private var ink: InkFlight? = null
+    private var launched = false
+
+    internal fun launchInk(bounds: androidx.compose.ui.geometry.Rect, drawing: List<PaintStroke>) {
+        if (launched || bounds.isEmpty || drawing.none { it.points.isNotEmpty() }) return
+        val target = projection ?: return
+        launched = true
+        ink = InkFlight(content, root, target.root, pet, bounds, drawing)
+    }
+
     private var canterSpeed = 1f
     val entranceDuration = HORSE_PROJECTION_DURATION
 
     fun animateEntrance(elapsed: Float) {
         val activeProjection = projection ?: return
+        if (elapsed > INK_SCAN_END + .3f) {
+            ink?.destroy()
+            ink = null
+        } else ink?.update(elapsed)
         activeProjection.update(elapsed)
         val blend = activeProjection.blendInto(petRoot, elapsed, pet.displayScale)
         if (pet == Pet.CAT || pet == Pet.DOG) {
@@ -92,11 +108,20 @@ class AssemblyScene private constructor(
     fun arriveAndGreet() {
         animator.arrive()
         hoofAudio?.stop()
+        voice.greet()
     }
 
-    fun keepIdlePlaying(elapsed: Float) = animator.rest(elapsed, showcase = true)
+    private var idleSeconds = 0f
+    fun keepIdlePlaying(elapsed: Float) {
+        idleSeconds += elapsed
+        voice.update(idleSeconds)
+        animator.rest(elapsed, showcase = true)
+    }
+
+    fun silenceVoice() = voice.stop()
 
     fun destroy() {
+        voice.close()
         hoofAudio?.close()
         root.destroy()
         shadow.close()
@@ -138,7 +163,7 @@ class AssemblyScene private constructor(
             val hoofAudio = HoofAudio.load(petRoot, pet, if (pet == Pet.HORSE) "canter" else "walk")
             return AssemblyScene(
                 sceneRoot, petRoot, PetAnimator(pet, skinnedMesh), ContactShadow(sceneRoot, pet, pet.displayScale),
-                petOpacity, hoofAudio, projection, pet,
+                petOpacity, hoofAudio, PetVoice.load(petRoot, pet, interactive = false), projection, pet,
             )
         }
     }

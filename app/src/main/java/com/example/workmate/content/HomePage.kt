@@ -130,6 +130,10 @@ private val guides = petContours.mapValues { (_, points) -> densifyGuide(points)
 
 @Composable
 fun CanvasWindow(session: WorkMateSession) {
+    if (!session.openingFinished) {
+        InkOpening(guides) { session.openingFinished = true }
+        return
+    }
     val pet = session.pet
     val guide = guides.getValue(pet)
     val navigator = LocalSpatialNavigator.current
@@ -367,7 +371,22 @@ fun HorseWorkshopWindow(session: WorkMateSession) {
     val room = session.roomPlacement
     var openingRoom by remember { mutableStateOf(false) }
     var roomError by remember { mutableStateOf(false) }
+    suspend fun enterRoom(palm: Boolean) {
+        if (openingRoom || room.active) return
+        openingRoom = true
+        roomError = false
+        room.palm.begin(palm)
+        try {
+            navigator.closeWindowContainer(HORSE_FILM_WINDOW_ID)
+            room.active = navigator.openStage(ROOM_STAGE_ID, StageStyle.Mixed) == OpenStageResult.Allowed
+            roomError = !room.active
+        } finally {
+            if (!room.active) room.palm.begin(false)
+            openingRoom = false
+        }
+    }
     LaunchedEffect(scene.value, room.active) {
+        if (room.active) scene.value?.silenceVoice()
         scene.value?.root?.enabled = !room.active
     }
     val primaryColor = session.drawingPrimaryColor ?: BRUSH_COLORS.first { it.argb == session.brushColor }
@@ -376,10 +395,11 @@ fun HorseWorkshopWindow(session: WorkMateSession) {
         val usedColors = drawing.map { it.color }.toSet()
         BRUSH_COLORS.filter { it.argb in usedColors }.joinToString("、") { it.name }
     }
-    val finalStroke = drawing.lastOrNull { it.points.size >= 2 }
+
     var drawingBounds by remember { mutableStateOf<Rect?>(null) }
     var entranceTime by remember(session.isTransformed) { mutableStateOf(0f) }
     var archiveAlpha by remember(session.isHorseArrived) { mutableStateOf(0f) }
+    val showRoomControls = room.active && !room.palm.busy
     val showArchive = session.isHorseArrived && archiveAlpha > 0f
 
     LaunchedEffect(session.isTransformed) {
@@ -388,14 +408,18 @@ fun HorseWorkshopWindow(session: WorkMateSession) {
             var approachStartedAt = 0L
             while (!session.isHorseArrived) {
                 delay(33)
+                if (room.active || openingRoom) continue
                 val activeScene = scene.value
                 if (activeScene != null && !session.isEntranceComplete) {
                     val now = System.nanoTime()
                     if (entranceStartedAt == 0L) entranceStartedAt = now
                     val entranceElapsed = ((now - entranceStartedAt) / 1_000_000_000f).coerceAtMost(activeScene.entranceDuration)
                     entranceTime = entranceElapsed
+                    drawingBounds?.let { activeScene.launchInk(it, drawing) }
                     activeScene.animateEntrance(entranceElapsed)
-                    if (entranceElapsed >= activeScene.entranceDuration) session.finishEntrance()
+                    if (entranceElapsed >= activeScene.entranceDuration) {
+                        session.finishEntrance()
+                    }
                 } else if (activeScene != null) {
                     val now = System.nanoTime()
                     if (approachStartedAt == 0L) {
@@ -438,10 +462,11 @@ fun HorseWorkshopWindow(session: WorkMateSession) {
                     scene.value?.destroy()
                     val petScene = AssemblyScene.create(pet)
                     content.addEntity(petScene.root)
+                    petScene.content = content
                     scene.value = petScene
                 },
             )
-            if (!room.active) {
+            if (!showRoomControls) {
                 Column(
                     modifier = Modifier.align(Alignment.CenterStart)
                         .padding(start = 24.dp)
@@ -461,18 +486,13 @@ fun HorseWorkshopWindow(session: WorkMateSession) {
                             .semantics { contentDescription = "$drawingLabel，${pet.label}的轮廓" },
                     ) {
                         drawing.forEach {
-                            drawStroke(it, size.width, size.height)
+                            drawStroke(it, size.width, size.height,
+                                smoothStep(entranceTime / .32f) * (1f - smoothStep((entranceTime - .55f) / 1.8f)))
                         }
                     }
                 }
             }
-            val bounds = drawingBounds
-            if (!room.active && !session.isEntranceComplete && bounds != null && finalStroke != null) {
-                Canvas(Modifier.fillMaxSize()) {
-                    drawSummoningInk(finalStroke, guide, bounds, entranceTime)
-                }
-            }
-            if (showArchive && !room.active) {
+            if (showArchive && !showRoomControls) {
                 Column(
                     modifier = Modifier.align(Alignment.CenterEnd)
                         .alpha(archiveAlpha)
@@ -494,7 +514,10 @@ fun HorseWorkshopWindow(session: WorkMateSession) {
                         Text("动作 · 转身走近后停步，待机时会轻摆头颈。", color = PicoTheme.colorScheme.labelPrimary, fontSize = 13.sp)
                         Text("显形 · 青绿扫描从马蹄上移到马耳，完成后显露原有毛色和护甲。", color = PicoTheme.colorScheme.labelPrimary, fontSize = 13.sp)
                     }
-                    Button(onClick = { navigator.openWindowContainer(HORSE_FILM_WINDOW_ID) }) {
+                    Button(enabled = !room.active && !openingRoom, onClick = {
+                        scene.value?.silenceVoice()
+                        navigator.openWindowContainer(HORSE_FILM_WINDOW_ID)
+                    }) {
                         Text(if (pet == Pet.HORSE) "观看视频" else "观看介绍")
                     }
                     Text(
@@ -504,14 +527,16 @@ fun HorseWorkshopWindow(session: WorkMateSession) {
                     )
                 }
             }
-            Box(
-                Modifier.align(if (room.active) Alignment.BottomStart else Alignment.BottomCenter)
+            val releasing = room.active && room.palm.busy &&
+                (room.palm.phase == PalmPhase.JUMP || (room.palm.simulate && room.palm.lower))
+            if (!releasing) Box(
+                Modifier.align(if (showRoomControls) Alignment.BottomStart else Alignment.BottomCenter)
                     .padding(16.dp)
-                    .clip(RoundedCornerShape(if (room.active) 30.dp else 22.dp))
+                    .clip(RoundedCornerShape(if (showRoomControls) 30.dp else 22.dp))
                     .backgroundMaterial(enable = true, style = Material.Regular)
                     .padding(
-                        horizontal = if (room.active) 20.dp else 14.dp,
-                        vertical = if (room.active) 16.dp else 10.dp,
+                        horizontal = if (showRoomControls) 20.dp else 14.dp,
+                        vertical = if (showRoomControls) 16.dp else 10.dp,
                     ),
             ) {
                 if (room.active) {
@@ -519,6 +544,7 @@ fun HorseWorkshopWindow(session: WorkMateSession) {
                 } else Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         when {
+                            openingRoom -> "正在准备空间互动"
                             !session.isEntranceComplete -> "${pet.archiveName}正在显形"
                             !session.isHorseArrived -> "${pet.archiveName}正在靠近"
                             !showArchive -> "${pet.archiveName}向你打招呼"
@@ -531,22 +557,12 @@ fun HorseWorkshopWindow(session: WorkMateSession) {
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (showArchive) {
-                            Button(
-                                enabled = !openingRoom,
-                                onClick = {
-                                    openingRoom = true
-                                    roomError = false
-                                    scope.launch {
-                                        try {
-                                            navigator.closeWindowContainer(HORSE_FILM_WINDOW_ID)
-                                            room.active = navigator.openStage(ROOM_STAGE_ID, StageStyle.Mixed) == OpenStageResult.Allowed
-                                            roomError = !room.active
-                                        } finally {
-                                            openingRoom = false
-                                        }
-                                    }
-                                },
-                            ) { Text("放到房间里") }
+                            Button(enabled = !openingRoom, onClick = { scope.launch { enterRoom(true) } }) {
+                                Text("掌心召唤")
+                            }
+                            Button(enabled = !openingRoom, onClick = { scope.launch { enterRoom(false) } }) {
+                                Text("放到房间里")
+                            }
                         }
                         Button(
                             onClick = {
@@ -557,19 +573,6 @@ fun HorseWorkshopWindow(session: WorkMateSession) {
                                 navigator.closeWindowContainer(HORSE_WINDOW_ID)
                             },
                         ) { Text(if (session.isAlbumReplay) "返回图鉴" else "返回描摹") }
-                        if (!session.isAlbumReplay && session.airResult == null) {
-                            Button(
-                                onClick = {
-                                    scene.value?.destroy()
-                                    scene.value = null
-                                    session.clearDrawing()
-                                    session.redraw()
-                                    navigator.closeWindowContainer(HORSE_FILM_WINDOW_ID)
-                                    navigator.closeWindowContainer(HORSE_WINDOW_ID)
-                                },
-                                modifier = Modifier.semantics { contentDescription = "清空当前${pet.label}线稿并重新描画" },
-                            ) { Text("重新画${pet.label}") }
-                        }
                     }
                 }
             }
@@ -627,6 +630,49 @@ private fun RoomPlacementControls(state: RoomPlacementState, pet: Pet, onExit: (
         containerColor = colors.fillTertiary,
         contentColor = colors.labelPrimary,
     )
+    val palm = state.palm
+    if (palm.busy) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(when {
+                !state.ready -> "正在准备小小的${pet.archiveName}…"
+                palm.phase == PalmPhase.JUMP -> "跃入房间 · 即将自由探索"
+                palm.simulate && palm.phase == PalmPhase.WAITING -> "正在凝聚掌心法阵"
+                palm.phase == PalmPhase.WAITING -> "右手掌心向上，在身前摊开并停留片刻"
+                !palm.tracked -> "请让右手保持在视野内"
+                palm.simulate && palm.phase == PalmPhase.FORMING -> "${pet.archiveName}正在掌心显形"
+                palm.phase == PalmPhase.FORMING -> "保持手掌平稳，等它抬头看你"
+                !palm.groundReady -> "请看向前方空地，等待检测到可落脚的地面"
+                palm.simulate -> "点击「放下宠物」，看它跳到地面"
+                else -> "掌心向上，缓缓降低约 30 厘米即可放下"
+            }, style = typography.bodyMedium, color = colors.labelPrimary)
+            if (palm.phase != PalmPhase.JUMP) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!palm.simulate && !state.handTrackingReady && activity != null) {
+                        Button(onClick = {
+                            ActivityCompat.requestPermissions(activity, arrayOf(HAND_TRACKING_PERMISSION), 612)
+                        }, colors = secondaryButton) { Text("授权手势") }
+                    }
+                    if (!palm.simulate && palm.phase == PalmPhase.WAITING) {
+                        Button(enabled = state.ready, onClick = { palm.simulate = true }) { Text("模拟摊掌") }
+                    } else if (palm.simulate && palm.phase == PalmPhase.HELD) {
+                        Button(enabled = palm.groundReady && !palm.lower, onClick = { palm.lower = true }) { Text("放下宠物") }
+                    }
+                    Button(onClick = onExit, colors = secondaryButton) { Text("取消召唤") }
+                }
+                if (!state.demo && !palm.groundReady) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (state.waitingForPermission && activity != null) {
+                            Button(onClick = {
+                                ActivityCompat.requestPermissions(activity, arrayOf(ROOM_DATA_PERMISSION), 610)
+                            }) { Text("授权地面检测") }
+                        }
+                        Button(onClick = state::startDemo, colors = secondaryButton) { Text("使用演示地面") }
+                    }
+                }
+            }
+        }
+        return
+    }
     val floorState = when {
         !state.ready -> "正在准备"
         state.demo -> "演示地面"
@@ -639,6 +685,7 @@ private fun RoomPlacementControls(state: RoomPlacementState, pet: Pet, onExit: (
         !state.ready -> null
         state.touchFeedback != null -> state.touchFeedback
         state.waveFeedback != null -> state.waveFeedback
+        palm.exploring -> "正在自由探索，点击地面可接管移动"
         state.moving -> "${pet.archiveName}正在走向落点"
         state.waitingForPermission -> "授权空间数据后即可扫描地面"
         state.demo || state.floorTriangles.isNotEmpty() -> "点地面引导移动，点${pet.archiveName}互动"
@@ -666,6 +713,11 @@ private fun RoomPlacementControls(state: RoomPlacementState, pet: Pet, onExit: (
                 if (state.handTrackingReady && (spots.isNotEmpty() || state.floorTriangles.isNotEmpty())) {
                     Text("挥手呼唤，向${pet.archiveName}伸出手掌并停留", style = typography.bodySmall, color = colors.labelSecondary)
                 }
+            }
+        }
+        if (palm.phase == PalmPhase.LANDED) {
+            Button(onClick = state::toggleExploration, colors = secondaryButton) {
+                Text(if (palm.exploring) "暂停探索" else "自由探索")
             }
         }
         if (spots.isNotEmpty()) {
@@ -758,9 +810,36 @@ private fun TraceCanvas(session: WorkMateSession, modifier: Modifier, reveal: Fl
     val guide = guides.getValue(pet)
     val density = LocalDensity.current
     val snapRadiusPx = with(density) { 42.dp.toPx() }
+    var pressed by remember(pet) { mutableStateOf(false) }
+    var hover by remember(pet) { mutableStateOf<Offset?>(null) }
+    var inkTime by remember(pet) { mutableStateOf(0L) }
+    var age by remember(pet) { mutableStateOf(2f) }
+    val sound = remember { BrushSound() }
+    DisposableEffect(sound) { onDispose { sound.close() } }
+    LaunchedEffect(inkTime) {
+        if (inkTime == 0L) return@LaunchedEffect
+        do {
+            age = withFrameNanos { ((it - inkTime) / 330_000_000f).coerceAtLeast(0f) }
+            sound.update(age)
+        } while (age < 1f)
+    }
     Canvas(
         modifier.background(paperColor)
             .semantics { contentDescription = "${pet.label}的描摹画布，可从轮廓任意一点开始，沿任一方向描完一圈" }
+            .pointerInput(session, pet, snapRadiusPx) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull()
+                        hover = when (event.type) {
+                            androidx.compose.ui.input.pointer.PointerEventType.Enter,
+                            androidx.compose.ui.input.pointer.PointerEventType.Move ->
+                                change?.takeIf { !it.pressed }?.position
+                            else -> null
+                        }
+                    }
+                }
+            }
             .pointerInput(session, pet, snapRadiusPx) {
                 fun addSnappedPoint(position: Offset) {
                     val nearest = guide.indices.minByOrNull { index ->
@@ -771,19 +850,24 @@ private fun TraceCanvas(session: WorkMateSession, modifier: Modifier, reveal: Fl
                     val dx = position.x - guide[nearest].first * size.width
                     val dy = position.y - guide[nearest].second * size.height
                     if (dx * dx + dy * dy <= snapRadiusPx * snapRadiusPx) {
-                        session.addGuidePoint(nearest, guide)
+                        if (session.addGuidePoint(nearest, guide)) inkTime = System.nanoTime()
                     }
                 }
 
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    addSnappedPoint(down.position)
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
-                        addSnappedPoint(change.position)
-                        change.consume()
+                    pressed = true
+                    try {
+                        addSnappedPoint(down.position)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            addSnappedPoint(change.position)
+                            change.consume()
+                        }
+                    } finally {
+                        pressed = false
                     }
                 }
             },
@@ -812,50 +896,13 @@ private fun TraceCanvas(session: WorkMateSession, modifier: Modifier, reveal: Fl
             val center = Offset(point.first * size.width, point.second * size.height)
             drawCircle(nextAnchorColor, 5f, center, style = Stroke(width = 1.5f))
         }
-    }
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSummoningInk(
-    stroke: PaintStroke, outline: List<Pair<Float, Float>>, bounds: Rect, elapsed: Float,
-) {
-    if (elapsed !in .12f..1.64f) return
-    val progress = ((elapsed - .12f) / 1.02f).coerceIn(0f, 1f)
-    val ink = Color(stroke.color)
-    val (x, y) = stroke.points.last()
-    val origin = Offset(bounds.left + bounds.width * x, bounds.top + bounds.height * y)
-    val target = Offset(size.width * .5f, size.height * .52f)
-    val arc = size.height * .15f
-    fun point(t: Float): Offset {
-        val v = 1f - t
-        return origin * v + target * t - Offset(0f, arc * 4f * t * v)
-    }
-    val fade = (1f - (elapsed - 1.14f).coerceAtLeast(0f) / .5f).coerceIn(0f, 1f)
-    val trailStart = (progress - .28f).coerceAtLeast(0f)
-    for (index in 0 until 16) {
-        val a = index / 16f
-        val b = (index + 1) / 16f
-        val begin = point(trailStart + (progress - trailStart) * a)
-        val end = point(trailStart + (progress - trailStart) * b)
-        drawLine(Color.White.copy(alpha = .32f * b * fade), begin, end, 13f * b, StrokeCap.Round)
-        drawLine(ink.copy(alpha = b * fade), begin, end, 6f * b, StrokeCap.Round)
-    }
-    val tip = point(progress)
-    val (previousX, previousY) = stroke.points[stroke.points.lastIndex - 1]
-    val strokeTail = tip + Offset(bounds.width * (previousX - x), bounds.height * (previousY - y))
-    drawLine(ink.copy(alpha = fade), strokeTail, tip, 4f, StrokeCap.Round)
-    drawCircle(Color.White.copy(alpha = .85f * fade), 7f, tip)
-    drawCircle(ink.copy(alpha = fade), 4f, tip)
-    if (progress >= 1f) {
-        val contour = Path()
-        val reveal = ((1f - fade) * 1.7f * outline.size).toInt().coerceIn(1, outline.size)
-        for (index in 0 until reveal) {
-            val (u, v) = outline[index]
-            val p = target + Offset((u - .5f) * size.width * .21f, (v - .5f) * size.height * .34f)
-            if (index == 0) contour.moveTo(p.x, p.y) else contour.lineTo(p.x, p.y)
+        if (guideOpacity > 0f) {
+            val last = session.guideIndices.lastOrNull()?.let { guide.getOrNull(it) }
+            val anchor = last?.let { Offset(it.first * size.width, it.second * size.height) }
+            val tip = hover ?: anchor ?: Offset(26.dp.toPx(), size.height - 26.dp.toPx())
+            paintNib(tip, Color(session.brushColor), pressed, if (tip == anchor) age else 2f,
+                guideOpacity, fitPaper = true)
         }
-        if (reveal == outline.size) contour.close()
-        drawPath(contour, Color.White.copy(alpha = .55f * fade), style = Stroke(7f, cap = StrokeCap.Round))
-        drawPath(contour, ink.copy(alpha = fade), style = Stroke(3f, cap = StrokeCap.Round))
     }
 }
 

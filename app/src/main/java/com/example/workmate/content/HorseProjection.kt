@@ -16,7 +16,7 @@ internal class HorseProjection private constructor(
     private val pet: Pet,
 ) {
     fun update(elapsed: Float) {
-        val scan = easedRange(elapsed, .12f, 2.9f) * slices.size
+        val scan = easedRange(elapsed, INK_SCAN_START, INK_SCAN_END) * slices.size
         slices.forEachIndexed { index, opacity ->
             opacity.opacity = ((scan - index) * 1.4f).coerceIn(0f, 1f)
         }
@@ -41,7 +41,7 @@ internal class HorseProjection private constructor(
             }
             eulerAngles = EulerAngles(yaw = yaw)
         }
-        val rainFade = easedRange(elapsed, .12f, .65f) * (1f - easedRange(elapsed, 3.35f, 4.10f))
+        val rainFade = easedRange(elapsed, .54f, 1.25f) * (1f - easedRange(elapsed, 3.35f, 4.10f))
         rain.forEachIndexed { index, column ->
             val side = if (index % 2 == 0) -1f else 1f
             val fall = (elapsed * (.44f + index % 4 * .08f) + index * .31f) % 1f

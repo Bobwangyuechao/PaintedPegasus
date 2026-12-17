@@ -56,6 +56,15 @@ internal class PetAnimator(private val pet: Pet, private val skeleton: Entity) {
         if (active == null) loop(walk, .001f)
     }
 
+    fun holdIdlePose() {
+        if (active == null) play(idle, 0f, loop = true)
+        playback?.pause()
+    }
+
+    fun resumeIdlePose() {
+        playback?.resume()
+    }
+
     /** Relative to the animal's authored walking speed, independent of its scale on screen. */
     fun move(walkRate: Float, canter: Boolean = false) {
         restingSeconds = 0f

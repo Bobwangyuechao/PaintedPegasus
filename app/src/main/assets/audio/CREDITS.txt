@@ -1,0 +1,21 @@
+InkPedia – pet voice credits
+
+The following recordings are licensed under Creative Commons Attribution 3.0
+https://creativecommons.org/licenses/by/3.0/
+Changes include trimming, fades, gain adjustment and mono PCM conversion.
+The dog clips are also pitched up and shortened.
+
+horse-call.wav
+Horse Neigh by Mike Koenig, SoundBible
+https://soundbible.com/1296-Horse-Neigh.html
+
+cat-call.wav
+Cat Meowing by Mike Koenig, SoundBible
+https://soundbible.com/1290-Cat-Meowing.html
+
+dog-call.wav and dog-touch.wav
+Labrador Barking Dog by Daniel Simion, SoundBible
+https://soundbible.com/2215-Labrador-Barking-Dog.html
+
+dragon-call.wav, dragon-touch.wav, cat-touch.wav and horse-touch.wav
+Original procedural synthesis for InkPedia.

@@ -43,6 +43,7 @@ object HorseMotionConfig {
 }
 
 class WorkMateSession {
+    internal var openingFinished by mutableStateOf(false)
     internal val roomPlacement = RoomPlacementState()
     val drawingPrimaryColor: BrushColor?
         get() {
@@ -205,6 +206,8 @@ class WorkMateSession {
     fun finishEntrance() { isEntranceComplete = true }
     fun finishHorseArrival() { isHorseArrived = true }
     fun redraw() {
+        // A replay or spatial sketch can have an unrelated canvas draft underneath.
+        if (!isAlbumReplay && airResult == null) clearDrawing()
         airResult = null
         albumOpen = isAlbumReplay
         replay = null

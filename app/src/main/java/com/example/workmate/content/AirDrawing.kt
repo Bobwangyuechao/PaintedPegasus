@@ -43,6 +43,7 @@ private val emulatorPointer = android.os.Build.HARDWARE == "ranchu"
 
 internal class AirLine(val color: Int, val width: Float, val windowInk: Boolean) {
     val points = mutableListOf<Vector3>()
+    val widths = mutableListOf<Float>()
 }
 
 internal class AirDrawing {
@@ -57,6 +58,10 @@ internal class AirDrawing {
         private set
     var depth by mutableFloatStateOf(1.15f)
 
+    var tip: Vector3? = null
+    var lastInk = 0L
+    fun age(now: Long) = if (lastInk == 0L) 2f else ((now - lastInk) / 330_000_000f).coerceAtLeast(0f)
+
     fun end() {
         current = null
     }
@@ -70,6 +75,7 @@ internal class AirDrawing {
 
     fun clear() {
         lines.clear()
+        lastInk = 0L
         count = 0
         current = null
         version++
@@ -87,7 +93,24 @@ internal class AirDrawing {
             lines.add(it)
             current = it
         }
+        val now = java.lang.System.nanoTime()
+        val previous = line.points.lastOrNull()
+        val speed = if (previous == null) 0f else kotlin.math.sqrt(distanceSquared(previous, p)) /
+            ((now - lastInk) / 1e9f).coerceAtLeast(.004f)
+        line.widths.add(if (previous == null) line.width else brushWidth(line.width, line.widths.last(), speed))
+        // Smooth only the interior sample, never the live nib or either endpoint.
+        val i = line.points.lastIndex
+        if (i > 0 && (line.windowInk || i % 48 != 0)) {
+            val a = line.points[i-1]
+            val b = line.points[i]
+            if (distanceSquared(a, b) < .025f * .025f && distanceSquared(b, p) < .025f * .025f) {
+                line.points[i] = Vector3((a.x + 4*b.x + p.x)/6, (a.y + 4*b.y + p.y)/6,
+                    (a.z + 4*b.z + p.z)/6)
+            }
+        }
         line.points.add(p)
+        lastInk = now
+        if (!line.windowInk) tip = p
         count++
         version++
     }
@@ -108,7 +131,9 @@ internal class AirDrawing {
                 val dot = project(line.points.first())
                 return@flatMap listOf(PaintStroke(listOf(dot, dot), line.color, line.width))
             }
-            line.points.zipWithNext { a, b -> PaintStroke(listOf(project(a), project(b)), line.color, line.width) }
+            (1 until line.points.size).map { i ->
+                PaintStroke(listOf(project(line.points[i-1]), project(line.points[i])), line.color, line.widths[i])
+            }
         }
     }
 }
@@ -126,10 +151,37 @@ private fun distanceSquared(a: Vector3, b: Vector3): Float {
 private fun EmulatorInk(session: WorkMateSession) {
     val air = session.air
     val depth = air.depth
+    var cursor by remember(air.armed) { mutableStateOf<Offset?>(null) }
+    var pressed by remember { mutableStateOf(false) }
+    var hovering by remember { mutableStateOf(false) }
+    var burst by remember(air.armed) { mutableStateOf<Offset?>(null) }
+    var age by remember { mutableFloatStateOf(2f) }
+    LaunchedEffect(air.version) {
+        if (air.armed || air.count == 0) { burst = null; return@LaunchedEffect }
+        do { age = withFrameNanos { air.age(it) } } while (age < 1f)
+    }
+    val hover = Modifier.pointerInput(air.armed) {
+        if (air.armed) return@pointerInput
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                val pointer = event.changes.firstOrNull()
+                val pos = pointer?.position
+                hovering = pointer != null && !pointer.pressed && !pointer.previousPressed &&
+                    (event.type == androidx.compose.ui.input.pointer.PointerEventType.Move ||
+                        event.type == androidx.compose.ui.input.pointer.PointerEventType.Enter)
+                cursor = if (event.type == androidx.compose.ui.input.pointer.PointerEventType.Exit ||
+                    pos == null || pos.y > size.height - 158.dp.toPx()) null else pos
+            }
+        }
+    }
     val input = if (air.armed) Modifier else Modifier.pointerInput(depth) {
         awaitEachGesture {
-            val down = awaitFirstDown()
+            val down = awaitFirstDown(requireUnconsumed = false)
+            pressed = true
             fun record(p: Offset) {
+                burst = p
+                cursor = p
                 air.add(Vector3((p.x - size.width / 2f) / size.width,
                     1.43f + (size.height / 2f - p.y) / size.width, -depth), session)
             }
@@ -143,11 +195,12 @@ private fun EmulatorInk(session: WorkMateSession) {
                     if (!change.pressed) break
                 }
             } finally {
+                pressed = false
                 air.end()
             }
         }
     }
-    Canvas(Modifier.fillMaxSize().then(input)) {
+    Canvas(Modifier.fillMaxSize().then(hover).then(input)) {
         if (air.version == 0) return@Canvas
         fun screen(p: Vector3) = Offset(center.x + p.x * size.width,
             center.y + (1.43f - p.y) * size.width)
@@ -158,9 +211,18 @@ private fun EmulatorInk(session: WorkMateSession) {
             drawCircle(color, width / 2f, last)
             for (i in 1 until line.points.size) {
                 val next = screen(line.points[i])
-                drawLine(color, last, next, width, androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(color, last, next, line.widths[i] * width / line.width, androidx.compose.ui.graphics.StrokeCap.Round)
                 last = next
             }
+        }
+    }
+    Canvas(Modifier.fillMaxSize()) {
+        if (!air.armed) {
+            val ink = Color(session.brushColor)
+            burst?.let { if (age < 1f) drawCircle(ink.copy(alpha = .15f*(1-age)), (5+12*age).dp.toPx(), it) }
+            val opacity = if (pressed || hovering) 1f else if (burst == null) 0f
+                else 1f - smoothStep((age - .38f) / .62f)
+            if (opacity > 0f) cursor?.let { paintNib(it, ink, pressed, if (burst == it) age else 2f, opacity) }
         }
     }
 }
@@ -293,6 +355,7 @@ internal fun AirStage(session: WorkMateSession) {
     var renderer by remember { mutableStateOf<AirRenderer?>(null) }
     DisposableEffect(Unit) {
         onDispose {
+            air.tip = null
             air.armed = false
             air.tracking = false
             air.end()
@@ -302,13 +365,21 @@ internal fun AirStage(session: WorkMateSession) {
     }
     LaunchedEffect(renderer) {
         val scene = renderer ?: return@LaunchedEffect
-        var rendered = -1
-        while (true) {
-            withFrameNanos { }
-            if (rendered != air.version) {
-                scene.update(air.lines.filterNot { it.windowInk })
-                rendered = air.version
+        val sound = BrushSound()
+        try {
+            var rendered = -1
+            while (true) {
+                val age = withFrameNanos { air.age(it) }
+                sound.update(age)
+                scene.brush.update(if (air.armed || !emulatorPointer && age < 1f) air.tip else null,
+                    session.brushColor, age)
+                if (rendered != air.version) {
+                    scene.update(air.lines.filterNot { it.windowInk })
+                    rendered = air.version
+                }
             }
+        } finally {
+            sound.close()
         }
     }
     LaunchedEffect(Unit) {
@@ -326,6 +397,7 @@ internal fun AirStage(session: WorkMateSession) {
                 val sample = provider.latestData
                 if (now - lastFrame > 180_000_000L || !air.armed) {
                     if (pinching) air.end()
+                    if (air.armed) air.tip = null
                     pinching = false
                 }
                 if (sample == null || sample === previous) continue
@@ -335,6 +407,7 @@ internal fun AirStage(session: WorkMateSession) {
                 if (!air.armed) continue
                 val index = sample.right?.joint(Index.INDEX_TIP)?.position
                 val thumb = sample.right?.joint(Index.THUMB_TIP)?.position
+                air.tip = index
                 val limit = if (pinching) .036f else .022f
                 if (index == null || thumb == null || distanceSquared(index, thumb) > limit * limit) {
                     if (pinching) air.end()
@@ -359,6 +432,7 @@ internal fun AirStage(session: WorkMateSession) {
 /** Rebuild only the last short section as the tip moves. Completed sections stay in world space. */
 private class AirRenderer {
     val root = Entity()
+    val brush = SpatialBrush(root)
     private class Section(val line: AirLine, var end: Int, val entity: ModelEntity)
     private val sections = mutableListOf<Section>()
 
@@ -408,8 +482,9 @@ private class AirRenderer {
             return MeshResource.createWithMeshModel(MeshModel(vertices, indices), name = "ink-dot")
         }
         // Crossed strips keep the brush visible from above and from either side.
-        val axes = listOf(Vector3(radius, 0f, 0f), Vector3(0f, radius, 0f), Vector3(0f, 0f, radius))
         for (i in start..end) {
+            val r = line.widths[i] * .00048f
+            val axes = listOf(Vector3(r, 0f, 0f), Vector3(0f, r, 0f), Vector3(0f, 0f, r))
             val p = root.convertPositionFrom(line.points[i], null)
             for (axis in axes) {
                 val n = vertices.size
