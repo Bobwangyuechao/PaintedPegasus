@@ -41,7 +41,7 @@
 
 ## 安装与构建
 
-上方链接指向最新发布的调试版 APK。当前发布版（apk-02fc3b2）尚未包含透明绘画界面和模拟器鼠标落点修复，体验这两项改动请按下方步骤构建主分支。
+上方链接始终指向最新发布的调试版 APK。[水墨开场与掌心召唤版](https://github.com/Bobwangyuechao/PaintedPegasus/releases/tag/apk-f4a1e7a) 已包含透明空间绘画、模拟器鼠标落点修复和宠物专属声音。启动后可跳过开场，宠物出场后可在展示页选择「掌心召唤」。
 
 体验者可下载上方 APK，安装到支持 PICO Spatial 的设备或模拟器。中文系统中的应用名称为「神笔马良」，英文系统中为「InkPedia」。已配置 Android 平台工具并连接设备时，可执行 `adb install -r InkPedia-1.0-debug.apk`。
 
